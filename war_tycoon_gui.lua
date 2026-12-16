@@ -1,20 +1,19 @@
+--// Load Obsidian (LinusWare Port)
+local Library = loadstring(game:HttpGet("https://files.catbox.moe/sltwor.luau"))()
+
 --// Services
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 
 local lp = Players.LocalPlayer
-local playerGui = lp and lp:FindFirstChild("PlayerGui")
-if not playerGui and lp then
-	pcall(function() playerGui = lp:WaitForChild("PlayerGui", 10) end)
-end
 
-for _, container in ipairs({playerGui, CoreGui}) do
+-- Clean up any leftover legacy GUI if present
+for _, container in ipairs({lp and lp:FindFirstChild("PlayerGui"), game:GetService("CoreGui")}) do
 	if container then
 		pcall(function()
 			local old = container:FindFirstChild("WarTycoonGui")
@@ -22,14 +21,6 @@ for _, container in ipairs({playerGui, CoreGui}) do
 		end)
 	end
 end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "WarTycoonGui"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.DisplayOrder = 100
-gui.IgnoreGuiInset = true
-gui.Parent = playerGui or CoreGui
 
 local TycoonsFolder = Workspace:FindFirstChild("Tycoon") and Workspace.Tycoon:FindFirstChild("Tycoons")
 if not TycoonsFolder then
@@ -88,7 +79,6 @@ local State = {
 	OpsCompletedCount = 0,
 	OpsStatus = "Idle",
 	OpsCurrentTarget = "None",
-	ActiveToasts = 0,
 	CrateAlt = false,
 	OilAlt = false,
 	KeyWarned = false,
@@ -183,26 +173,12 @@ end
 
 function Fn.notify(text)
 	print("[WarTycoon] " .. tostring(text))
-	task.spawn(function()
-		local slot = State.ActiveToasts
-		State.ActiveToasts = slot + 1
-		local toast = Instance.new("TextLabel")
-		toast.Size = UDim2.new(0, 320, 0, 36)
-		toast.Position = UDim2.new(1, -335, 0, 20 + slot * 44)
-		toast.BackgroundColor3 = Color3.fromRGB(25, 25, 28)
-		toast.BorderSizePixel = 0
-		toast.Text = tostring(text)
-		toast.TextColor3 = Color3.fromRGB(255, 220, 120)
-		toast.Font = Enum.Font.GothamBold
-		toast.TextSize = 12
-		toast.Parent = gui
-		Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 6)
-		local ts = Instance.new("UIStroke", toast)
-		ts.Color = Color3.fromRGB(60, 60, 66)
-		ts.Thickness = 1
-		task.wait(6)
-		toast:Destroy()
-		State.ActiveToasts = math.max(0, State.ActiveToasts - 1)
+	pcall(function()
+		Library:Notify({
+			Title = "War Tycoon",
+			Description = tostring(text),
+			Time = 5,
+		})
 	end)
 end
 
@@ -2214,687 +2190,146 @@ task.spawn(function()
 	end
 end)
 
---// UI Builder & Real Overlay Dropdowns
-local UI = {Static = {}, Dynamic = {}, Player = {}, Troll = {}, Dropdown = {}, Tabs = {}, Secs = {}}
+--// Obsidian UI Construction
+local Window = Library:CreateWindow({
+	Title = "War Tycoon",
+	Center = true,
+	AutoShow = true,
+})
 
-local main = Instance.new("Frame")
-main.Name = "Main"
-main.Size = UDim2.new(0, 560, 0, 390)
-main.Position = UDim2.new(0.5, -280, 0.5, -195)
-main.BackgroundColor3 = Color3.fromRGB(20, 20, 22)
-main.BorderSizePixel = 0
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
-local stroke = Instance.new("UIStroke", main)
-stroke.Color = Color3.fromRGB(40, 40, 45)
-stroke.Thickness = 1
-
-local dropdownLayer = Instance.new("Frame")
-dropdownLayer.Name = "DropdownLayer"
-dropdownLayer.Size = UDim2.new(1, 0, 1, 0)
-dropdownLayer.BackgroundTransparency = 1
-dropdownLayer.BorderSizePixel = 0
-dropdownLayer.Visible = false
-dropdownLayer.Active = false
-dropdownLayer.ZIndex = 50
-dropdownLayer.Parent = main
-
-local dropdownPanel = Instance.new("ScrollingFrame")
-dropdownPanel.Name = "DropdownPanel"
-dropdownPanel.Size = UDim2.new(0, 240, 0, 160)
-dropdownPanel.Position = UDim2.new(0, 0, 0, 0)
-dropdownPanel.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-dropdownPanel.BorderSizePixel = 0
-dropdownPanel.ScrollBarThickness = 3
-dropdownPanel.ScrollBarImageColor3 = Color3.fromRGB(95, 95, 108)
-dropdownPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
-dropdownPanel.ZIndex = 60
-dropdownPanel.Parent = dropdownLayer
-Instance.new("UICorner", dropdownPanel).CornerRadius = UDim.new(0, 6)
-local ddStroke = Instance.new("UIStroke", dropdownPanel)
-ddStroke.Color = Color3.fromRGB(75, 82, 102)
-ddStroke.Thickness = 1
-
-local activeDropdown = nil
-
-function UI.closeDropdown()
-	activeDropdown = nil
-	dropdownLayer.Visible = false
-	UI.Dropdown = {}
-	for _, ch in ipairs(dropdownPanel:GetChildren()) do
-		if not ch:IsA("UIStroke") and not ch:IsA("UICorner") then
-			ch:Destroy()
-		end
-	end
-	dropdownPanel.CanvasPosition = Vector2.zero
-	dropdownPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
-end
-
-function UI.bind(grp, obj, fn)
-	table.insert(grp, {obj = obj, fn = fn})
-end
-
-function UI.inside(o, p)
-	local a, sz = o.AbsolutePosition, o.AbsoluteSize
-	return p.X >= a.X and p.X <= a.X + sz.X and p.Y >= a.Y and p.Y <= a.Y + sz.Y
-end
-
-function UI.clickable(o, p)
-	if not o.Parent or not gui.Enabled then return false end
-	local cur = o
-	while cur and cur ~= gui do
-		if cur:IsA("GuiObject") then
-			if not cur.Visible then return false end
-			if cur ~= o and cur.ClipsDescendants and not UI.inside(cur, p) then return false end
-		end
-		cur = cur.Parent
-	end
-	return UI.inside(o, p)
-end
-
-UserInputService.InputBegan:Connect(function(input)
-	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-	local p = UserInputService:GetMouseLocation()
-
-	if activeDropdown and dropdownLayer.Visible then
-		for i = #UI.Dropdown, 1, -1 do
-			if UI.clickable(UI.Dropdown[i].obj, p) then
-				task.spawn(UI.Dropdown[i].fn)
-				return
-			end
-		end
-		local trigger = activeDropdown.trigger
-		local clickedTrigger = trigger and UI.clickable(trigger, p)
-		UI.closeDropdown()
-		if clickedTrigger then return end
-		return
-	end
-
-	for _, grp in ipairs({UI.Troll, UI.Player, UI.Dynamic, UI.Static}) do
-		for i = #grp, 1, -1 do
-			if UI.clickable(grp[i].obj, p) then task.spawn(grp[i].fn) return end
-		end
-	end
-end)
-
-function UI.btn(grp, parent, text, fn)
-	local b = Instance.new("TextLabel")
-	b.Text = text or ""
-	b.BorderSizePixel = 0
-	b.Active = true
-	b.Parent = parent
-	UI.bind(grp, b, fn)
-	return b
-end
-
-local sidebar = Instance.new("ScrollingFrame")
-sidebar.Size = UDim2.new(0, 140, 1, -50)
-sidebar.Position = UDim2.new(0, 0, 0, 50)
-sidebar.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
-sidebar.BorderSizePixel = 0
-sidebar.ScrollBarThickness = 2
-sidebar.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 85)
-sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
-sidebar.ZIndex = 1
-sidebar.Parent = main
-Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
-
-local cornerFix = Instance.new("Frame")
-cornerFix.Size = UDim2.new(0, 10, 1, -50)
-cornerFix.Position = UDim2.new(0, 130, 0, 50)
-cornerFix.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
-cornerFix.BorderSizePixel = 0
-cornerFix.Active = false
-cornerFix.Parent = main
-
-local logo = Instance.new("TextLabel")
-logo.Size = UDim2.new(1, 0, 0, 40)
-logo.Position = UDim2.new(0, 0, 0, 5)
-logo.BackgroundTransparency = 1
-logo.Active = true
-logo.Text = "War Tycoon"
-logo.TextColor3 = Color3.fromRGB(255, 255, 255)
-logo.Font = Enum.Font.GothamBold
-logo.TextSize = 18
-logo.Parent = main
-UI.bind(UI.Static, logo, function()
-	UI.closeDropdown()
-	local m0, p0 = UserInputService:GetMouseLocation(), main.Position
-	while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-		local d = UserInputService:GetMouseLocation() - m0
-		main.Position = UDim2.new(p0.X.Scale, p0.X.Offset + d.X, p0.Y.Scale, p0.Y.Offset + d.Y)
-		task.wait()
-	end
-end)
-
-local pagesContainer = Instance.new("Frame")
-pagesContainer.Size = UDim2.new(1, -170, 1, -70)
-pagesContainer.Position = UDim2.new(0, 155, 0, 60)
-pagesContainer.BackgroundTransparency = 1
-pagesContainer.ClipsDescendants = true
-pagesContainer.Parent = main
-
-function UI.layoutPage(page)
-	local y = 0
-	for _, s in ipairs(UI.Secs[page] or {}) do
-		s.frame.Position = UDim2.new(0, 0, 0, y)
-		y = y + s.height + 10
-	end
-	page.CanvasSize = UDim2.new(0, 0, 0, y)
-end
-
-function UI.relayout(sec)
-	local y = 45
-	for _, r in ipairs(sec.rows) do
-		if r.Visible then
-			r.Position = UDim2.new(0, 10, 0, y)
-			y = y + 40
-		end
-	end
-	sec.height = y + 5
-	sec.frame.Size = UDim2.new(1, -8, 0, sec.height)
-	UI.layoutPage(sec.page)
-end
-
-function UI.addRow(sec, row)
-	row.Size = UDim2.new(1, -20, 0, 35)
-	table.insert(sec.rows, row)
-	UI.relayout(sec)
-end
-
-function UI.clearRows(sec)
-	for _, r in ipairs(sec.rows) do r:Destroy() end
-	sec.rows = {}
-	UI.relayout(sec)
-end
-
-function UI.selectTab(idx)
-	UI.closeDropdown()
-	for i, t in ipairs(UI.Tabs) do
-		local act = (i == idx)
-		t.Page.Visible = act
-		t.Button.BackgroundColor3 = act and Color3.fromRGB(35, 35, 40) or Color3.fromRGB(15, 15, 18)
-		t.Button.TextColor3 = act and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 150, 160)
-	end
-end
-
-function UI.tab(name)
-	local idx = #UI.Tabs + 1
-	local btn = UI.btn(UI.Static, sidebar, name, function() UI.selectTab(idx) end)
-	btn.Size = UDim2.new(1, -20, 0, 36)
-	btn.Position = UDim2.new(0, 10, 0, 8 + (idx - 1) * 41)
-	btn.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
-	btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 13
-	btn.ZIndex = 2
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-	sidebar.CanvasSize = UDim2.new(0, 0, 0, 8 + idx * 41 + 4)
-
-	local page = Instance.new("ScrollingFrame", pagesContainer)
-	page.Size = UDim2.new(1, 0, 1, 0)
-	page.BackgroundTransparency = 1
-	page.BorderSizePixel = 0
-	page.Visible = false
-	page.ScrollBarThickness = 2
-	page.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 85)
-	page.CanvasSize = UDim2.new(0, 0, 0, 0)
-	page:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-		if activeDropdown and activeDropdown.page == page then
-			UI.closeDropdown()
+local function safeSetText(lbl, text)
+	if not lbl then return end
+	pcall(function()
+		if typeof(lbl.SetText) == "function" then
+			lbl:SetText(text)
+		elseif lbl.Text ~= nil then
+			lbl.Text = text
 		end
 	end)
-	UI.Secs[page] = {}
-	table.insert(UI.Tabs, {Button = btn, Page = page})
-	return page
 end
 
-function UI.section(page, titleText)
-	local frame = Instance.new("Frame", page)
-	frame.Size = UDim2.new(1, -8, 0, 50)
-	frame.BackgroundColor3 = Color3.fromRGB(25, 25, 28)
-	frame.BorderSizePixel = 0
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-
-	local title = Instance.new("TextLabel", frame)
-	title.Size = UDim2.new(1, -20, 0, 40)
-	title.Position = UDim2.new(0, 15, 0, 5)
-	title.BackgroundTransparency = 1
-	title.Text = titleText
-	title.TextColor3 = Color3.fromRGB(255, 255, 255)
-	title.Font = Enum.Font.GothamBold
-	title.TextSize = 14
-	title.TextXAlignment = Enum.TextXAlignment.Left
-
-	local sec = {frame = frame, page = page, rows = {}, height = 50, title = title}
-	table.insert(UI.Secs[page], sec)
-	UI.relayout(sec)
-	return sec
-end
-
-function UI.row(sec)
-	local r = Instance.new("Frame", sec.frame)
-	r.Size = UDim2.new(1, -20, 0, 35)
-	r.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
-	r.BorderSizePixel = 0
-	Instance.new("UICorner", r).CornerRadius = UDim.new(0, 6)
-	return r
-end
-
-function UI.label(parent, text, w)
-	local l = Instance.new("TextLabel", parent)
-	l.Size = UDim2.new(1, w or -20, 1, 0)
-	l.Position = UDim2.new(0, 15, 0, 0)
-	l.BackgroundTransparency = 1
-	l.Text = text
-	l.TextColor3 = Color3.fromRGB(230, 230, 230)
-	l.Font = Enum.Font.Gotham
-	l.TextSize = 13
-	l.TextXAlignment = Enum.TextXAlignment.Left
-	return l
-end
-
-function UI.statusRow(sec, text)
-	local r = UI.row(sec)
-	local l = UI.label(r, text, -20)
-	l.TextXAlignment = Enum.TextXAlignment.Center
-	UI.addRow(sec, r)
-	return l
-end
-
-function UI.toggle(sec, name, def, cb)
-	local r = UI.row(sec)
-	UI.label(r, name, -60)
-	local on = def
-	local tb, kn
-	local function flip()
-		on = not on
-		tb.BackgroundColor3 = on and Color3.fromRGB(200, 200, 200) or Color3.fromRGB(50, 50, 55)
-		kn.Position = on and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 4, 0.5, -7)
-		if cb then cb(on) end
-	end
-	tb = UI.btn(UI.Static, r, "", flip)
-	tb.Size = UDim2.new(0, 36, 0, 20)
-	tb.Position = UDim2.new(1, -46, 0.5, -10)
-	tb.BackgroundColor3 = def and Color3.fromRGB(200, 200, 200) or Color3.fromRGB(50, 50, 55)
-	Instance.new("UICorner", tb).CornerRadius = UDim.new(1, 0)
-	kn = Instance.new("Frame", tb)
-	kn.Size = UDim2.new(0, 14, 0, 14)
-	kn.Position = def and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 4, 0.5, -7)
-	kn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	kn.BorderSizePixel = 0
-	Instance.new("UICorner", kn).CornerRadius = UDim.new(1, 0)
-	UI.bind(UI.Static, kn, flip)
-	UI.addRow(sec, r)
-end
-
-function UI.slider(sec, name, def, minV, maxV, stepV, cb)
-	local r = UI.row(sec)
-	UI.label(r, name, -100)
-	local cur = def
-	local vb
-	vb = UI.btn(UI.Static, r, tostring(def), function()
-		cur = cur + stepV
-		if cur > maxV + 1e-6 then cur = minV end
-		cur = math.floor(cur * 100 + 0.5) / 100
-		vb.Text = tostring(cur)
-		if cb then cb(cur) end
-	end)
-	vb.Size = UDim2.new(0, 50, 0, 20)
-	vb.Position = UDim2.new(1, -65, 0.5, -10)
-	vb.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-	vb.TextColor3 = Color3.fromRGB(255, 255, 255)
-	vb.Font = Enum.Font.GothamBold
-	vb.TextSize = 12
-	Instance.new("UICorner", vb).CornerRadius = UDim.new(0, 4)
-	UI.addRow(sec, r)
-end
-
-function UI.inputBox(sec, name, def, minV, maxV, cb)
-	local r = UI.row(sec)
-	UI.label(r, name, -110)
-
-	local function clampVal(n)
-		if type(minV) == "number" then n = math.max(minV, n) end
-		if type(maxV) == "number" then n = math.min(maxV, n) end
-		return math.floor(n * 100 + 0.5) / 100
-	end
-
-	local cur = clampVal(tonumber(def) or 0)
-	local isEditing = false
-
-	local box = Instance.new("TextBox")
-	box.Size = UDim2.new(0, 68, 0, 22)
-	box.Position = UDim2.new(1, -80, 0.5, -11)
-	box.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
-	box.TextColor3 = Color3.fromRGB(255, 255, 255)
-	box.PlaceholderText = tostring(cur)
-	box.Text = tostring(cur)
-	box.Font = Enum.Font.GothamBold
-	box.TextSize = 12
-	box.ClearTextOnFocus = false
-	box.BorderSizePixel = 0
-	box.Parent = r
-	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
-	local bStroke = Instance.new("UIStroke", box)
-	bStroke.Color = Color3.fromRGB(70, 74, 88)
-	bStroke.Thickness = 1
-
-	local function commit(rawOverride)
-		local sourceText = rawOverride ~= nil and tostring(rawOverride) or tostring(box.Text or "")
-		local rawNum = sourceText:match("[%d%.%-]+")
-		local parsed = tonumber(rawNum)
-		if parsed ~= nil then
-			cur = clampVal(parsed)
-			if cb then cb(cur) end
+local function safeSetValues(dd, values, selected)
+	if not dd then return end
+	pcall(function()
+		if typeof(dd.SetValues) == "function" then
+			dd:SetValues(values)
 		end
-		box.Text = tostring(cur)
-	end
-
-	box.Focused:Connect(function()
-		isEditing = true
-	end)
-
-	box.FocusLost:Connect(function(enterPressed)
-		local finalText = box.Text
-		isEditing = false
-		task.defer(function()
-			if not isEditing then
-				commit(finalText)
-			end
-		end)
-		if enterPressed then
-			commit(finalText)
+		if selected ~= nil and typeof(dd.SetValue) == "function" then
+			dd:SetValue(selected)
 		end
 	end)
-
-	UI.addRow(sec, r)
-
-	return {
-		row = r,
-		box = box,
-		get = function() return cur end,
-		set = function(v)
-			local n = tonumber(v)
-			if n == nil then return end
-			cur = clampVal(n)
-			if not isEditing then
-				box.Text = tostring(cur)
-			end
-			if cb then cb(cur) end
-		end,
-	}
-end
-
-function UI.action(grp, sec, text, cb)
-	local r = UI.row(sec)
-	local b = UI.btn(grp, r, text, cb)
-	b.Size = UDim2.new(1, -30, 0, 35)
-	b.Position = UDim2.new(0, 15, 0, 0)
-	b.BackgroundColor3 = Color3.fromRGB(50, 50, 55)
-	b.TextColor3 = Color3.fromRGB(255, 255, 255)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 13
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-	UI.addRow(sec, r)
-	return b
-end
-
---// Expandable Dropdown Component
-function UI.dropdown(sec, prefix, getCurrent, getItems, onSelect)
-	local r = UI.row(sec)
-	local btn = UI.btn(UI.Static, r, "", nil)
-	btn.Size = UDim2.new(1, -30, 0, 35)
-	btn.Position = UDim2.new(0, 15, 0, 0)
-	btn.BackgroundColor3 = Color3.fromRGB(38, 42, 52)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-	local function refreshText(isOpen)
-		local cur = getCurrent and getCurrent() or ""
-		local arrow = isOpen and " ▲" or " ▼"
-		btn.Text = tostring(prefix) .. ": " .. tostring(cur) .. arrow
-	end
-	refreshText(false)
-
-	local function openMenu()
-		if activeDropdown and activeDropdown.trigger == btn then
-			UI.closeDropdown()
-			refreshText(false)
-			return
-		end
-		UI.closeDropdown()
-
-		local items = getItems and getItems() or {}
-		if #items == 0 then
-			Fn.notify("No options available for " .. tostring(prefix))
-			return
-		end
-
-		activeDropdown = {
-			trigger = btn,
-			page = sec.page,
-			onClose = function() refreshText(false) end,
-		}
-		refreshText(true)
-
-		local bPos = btn.AbsolutePosition
-		local bSize = btn.AbsoluteSize
-		local mPos = main.AbsolutePosition
-		local mSize = main.AbsoluteSize
-
-		local relX = math.clamp(bPos.X - mPos.X, 8, math.max(8, mSize.X - bSize.X - 8))
-		local itemH = 28
-		local pad = 4
-		local contentH = (#items * itemH) + (pad * 2)
-		local maxH = 165
-		local panelH = math.min(maxH, contentH)
-
-		local belowY = (bPos.Y - mPos.Y) + bSize.Y + 4
-		local aboveY = (bPos.Y - mPos.Y) - panelH - 4
-		local relY = belowY
-		if (belowY + panelH) > (mSize.Y - 8) and aboveY >= 8 then
-			relY = aboveY
-		else
-			relY = math.clamp(belowY, 8, math.max(8, mSize.Y - panelH - 8))
-		end
-
-		dropdownPanel.Size = UDim2.new(0, bSize.X, 0, panelH)
-		dropdownPanel.Position = UDim2.new(0, relX, 0, relY)
-		dropdownPanel.CanvasSize = UDim2.new(0, 0, 0, contentH)
-		dropdownPanel.CanvasPosition = Vector2.zero
-
-		local curVal = getCurrent and getCurrent()
-		for i, raw in ipairs(items) do
-			local label = type(raw) == "table" and tostring(raw.label or raw.value or "") or tostring(raw)
-			local val = type(raw) == "table" and (raw.value ~= nil and raw.value or raw.label) or raw
-			local isSelected = (val == curVal) or (label == curVal)
-
-			local opt = Instance.new("TextLabel")
-			opt.Size = UDim2.new(1, -12, 0, itemH - 2)
-			opt.Position = UDim2.new(0, 6, 0, pad + (i - 1) * itemH)
-			opt.BackgroundColor3 = isSelected and Color3.fromRGB(56, 86, 132) or Color3.fromRGB(28, 28, 34)
-			opt.TextColor3 = isSelected and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(225, 225, 232)
-			opt.Font = isSelected and Enum.Font.GothamBold or Enum.Font.Gotham
-			opt.TextSize = 12
-			opt.TextXAlignment = Enum.TextXAlignment.Left
-			opt.Text = "  " .. label
-			opt.BorderSizePixel = 0
-			opt.Active = true
-			opt.ZIndex = 65
-			opt.Parent = dropdownPanel
-			Instance.new("UICorner", opt).CornerRadius = UDim.new(0, 4)
-
-			UI.bind(UI.Dropdown, opt, function()
-				UI.closeDropdown()
-				if onSelect then onSelect(val, label) end
-				refreshText(false)
-			end)
-		end
-
-		dropdownLayer.Visible = true
-	end
-
-	UI.bind(UI.Static, btn, openMenu)
-	UI.addRow(sec, r)
-
-	return {
-		button = btn,
-		refresh = function()
-			refreshText(activeDropdown and activeDropdown.trigger == btn)
-		end,
-	}
 end
 
 local mountDropdowns = {}
 syncMountSelectors = function()
 	for _, dd in ipairs(mountDropdowns) do
-		if dd and dd.refresh then dd.refresh() end
+		safeSetValues(dd, ownedMounts, State.SelectedMount)
 	end
 end
 
-function UI.mountSpawnerBlock(sec)
-	local dd = UI.dropdown(sec, "Mount", function()
-		return State.SelectedMount or "MRZR Buggy"
-	end, function()
-		return ownedMounts
-	end, function(val)
-		Fn.setSelectedMount(val)
-	end)
+local function addMountSpawnerControls(gb)
+	local dd = gb:AddDropdown("MountSelect_" .. tostring(gb), {
+		Text = "Mount",
+		Values = ownedMounts,
+		Default = State.SelectedMount or "MRZR Buggy",
+		Searchable = true,
+		Callback = function(val)
+			if val then Fn.setSelectedMount(val) end
+		end,
+	})
 	table.insert(mountDropdowns, dd)
 
-	local btnRow = UI.row(sec)
-	local spawnBtn = UI.btn(UI.Static, btnRow, "Spawn", function()
-		Fn.spawnMount(State.SelectedMount, false)
-	end)
-	spawnBtn.Size = UDim2.new(0.5, -4, 0, 27)
-	spawnBtn.Position = UDim2.new(0, 4, 0.5, -13.5)
-	spawnBtn.BackgroundColor3 = Color3.fromRGB(55, 110, 75)
-	spawnBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	spawnBtn.Font = Enum.Font.GothamBold
-	spawnBtn.TextSize = 12
-	Instance.new("UICorner", spawnBtn).CornerRadius = UDim.new(0, 5)
+	gb:AddButton({
+		Text = "Spawn Mount",
+		Func = function()
+			Fn.spawnMount(State.SelectedMount, false)
+		end,
+	})
 
-	local bringBtn = UI.btn(UI.Static, btnRow, "Spawn & Bring", function()
-		Fn.spawnMount(State.SelectedMount, true)
-	end)
-	bringBtn.Size = UDim2.new(0.5, -4, 0, 27)
-	bringBtn.Position = UDim2.new(0.5, 0, 0.5, -13.5)
-	bringBtn.BackgroundColor3 = Color3.fromRGB(55, 85, 130)
-	bringBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	bringBtn.Font = Enum.Font.GothamBold
-	bringBtn.TextSize = 12
-	Instance.new("UICorner", bringBtn).CornerRadius = UDim.new(0, 5)
-	UI.addRow(sec, btnRow)
+	gb:AddButton({
+		Text = "Spawn & Bring",
+		Func = function()
+			Fn.spawnMount(State.SelectedMount, true)
+		end,
+	})
 end
 
-function UI.buyRow(sec, btn)
-	local r = UI.row(sec)
-	UI.label(r, btn.Name, -190)
-	local cl = Instance.new("TextLabel", r)
-	cl.Size = UDim2.new(0, 100, 1, 0)
-	cl.Position = UDim2.new(1, -170, 0, 0)
-	cl.BackgroundTransparency = 1
-	cl.Text = Fn.btnPriceText(btn) or "Unknown"
-	cl.TextColor3 = Color3.fromRGB(150, 200, 150)
-	cl.Font = Enum.Font.GothamBold
-	cl.TextSize = 13
-	cl.TextXAlignment = Enum.TextXAlignment.Right
-	local bb = UI.btn(UI.Dynamic, r, "Buy", function() task.spawn(Fn.buyBtn, btn) end)
-	bb.Size = UDim2.new(0, 50, 0, 20)
-	bb.Position = UDim2.new(1, -60, 0.5, -10)
-	bb.BackgroundColor3 = Color3.fromRGB(60, 120, 60)
-	bb.TextColor3 = Color3.fromRGB(255, 255, 255)
-	bb.Font = Enum.Font.GothamBold
-	bb.TextSize = 12
-	Instance.new("UICorner", bb).CornerRadius = UDim.new(0, 4)
-	UI.addRow(sec, r)
+--// 1. Main Tab
+local MainTab = Window:AddTab("Main", "home")
+local cashGb = MainTab:AddGroupbox({ Side = "Left", Name = "Cash Collectors", IconName = "dollar-sign" })
+local autoGb = MainTab:AddGroupbox({ Side = "Left", Name = "Base Automation", IconName = "wrench" })
+local rigGb = MainTab:AddGroupbox({ Side = "Left", Name = "Rig & Oil", IconName = "flame" })
+local crateGb = MainTab:AddGroupbox({ Side = "Right", Name = "Part Crates", IconName = "package" })
+local cosmicGb = MainTab:AddGroupbox({ Side = "Right", Name = "Cosmic Fragments", IconName = "sparkles" })
+local worldGb = MainTab:AddGroupbox({ Side = "Right", Name = "World Events", IconName = "globe" })
+
+cashGb:AddButton({ Text = "Collect Starter Cash", Func = function() Fn.collectCash(1) end })
+cashGb:AddButton({ Text = "Collect 2nd Cash", Func = function() Fn.collectCash(2) end })
+cashGb:AddButton({ Text = "Collect 3rd Cash", Func = function() Fn.collectCash(3) end })
+
+autoGb:AddToggle("AutoRepair", {
+	Text = "Auto Repair Base Items",
+	Default = State.AutoRepair,
+	Callback = function(v) State.AutoRepair = v end,
+})
+autoGb:AddToggle("AutoRebirth", {
+	Text = "Auto Rebirth",
+	Default = State.AutoRebirth,
+	Callback = function(v) State.AutoRebirth = v end,
+})
+autoGb:AddToggle("AutoPump", {
+	Text = "Auto Hand Pump",
+	Default = State.AutoPump,
+	Callback = function(v) State.AutoPump = v end,
+})
+autoGb:AddSlider("PumpTime", {
+	Text = "Pump Time (s)",
+	Default = State.PumpTime,
+	Min = 5,
+	Max = 60,
+	Rounding = 0,
+	Callback = function(v) State.PumpTime = v end,
+})
+
+local cLbls = {}
+for _, pfx in ipairs(cratePrefixes) do
+	cLbls[pfx] = crateGb:AddLabel(pfx .. "_*: 0 Found")
 end
+crateGb:AddToggle("AutoCollectCrates", {
+	Text = "Auto Collect Crates",
+	Default = State.AutoCollectCrates,
+	Callback = function(v) State.AutoCollectCrates = v end,
+})
+crateGb:AddToggle("FarmLandCrates", {
+	Text = "Farm Land Crates",
+	Default = State.FarmLandCrates,
+	Callback = function(v) State.FarmLandCrates = v end,
+})
+crateGb:AddToggle("FarmAirCrates", {
+	Text = "Farm Air Crates",
+	Default = State.FarmAirCrates,
+	Callback = function(v) State.FarmAirCrates = v end,
+})
+crateGb:AddToggle("FarmNavalCrates", {
+	Text = "Farm Naval Crates",
+	Default = State.FarmNavalCrates,
+	Callback = function(v) State.FarmNavalCrates = v end,
+})
+crateGb:AddToggle("CrateSell", {
+	Text = "Crate -> Sell for Cash",
+	Default = State.CrateSell,
+	Callback = function(v) State.CrateSell = v end,
+})
+crateGb:AddToggle("CrateUpgrade", {
+	Text = "Crate -> Upgrade Base",
+	Default = State.CrateUpgrade,
+	Callback = function(v) State.CrateUpgrade = v end,
+})
 
-function UI.playerRow(sec, plr)
-	local r = UI.row(sec)
-	local tag = Fn.playerStatusTag(plr)
-	local baseName = plr.DisplayName ~= plr.Name and string.format("%s (@%s)", plr.DisplayName, plr.Name) or plr.DisplayName
-	local lbl = UI.label(r, string.format("%s [%s]", baseName, tag), -220)
-	lbl.TextSize = 12
-
-	local defs = {
-		{"TP", -212, 32, Color3.fromRGB(55, 95, 150), function() Fn.tpPlr(plr) end},
-		{"Car", -176, 36, Color3.fromRGB(55, 120, 75), function() Fn.bringMountToPlr(plr, State.SelectedMount) end},
-		{"Kill", -136, 38, Color3.fromRGB(165, 55, 55), function() Fn.killOnce(plr) end},
-	}
-	for _, d in ipairs(defs) do
-		local b = UI.btn(UI.Player, r, d[1], d[5])
-		b.Size = UDim2.new(0, d[3], 0, 22)
-		b.Position = UDim2.new(1, d[2], 0.5, -11)
-		b.BackgroundColor3 = d[4]
-		b.TextColor3 = Color3.fromRGB(255, 255, 255)
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 11
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-	end
-
-	local lb
-	lb = UI.btn(UI.Player, r, State.LoopTpPlayer == plr and "Loop*" or "Loop", function()
-		Fn.toggleLoopTp(plr)
-		lb.Text = State.LoopTpPlayer == plr and "Loop*" or "Loop"
-	end)
-	lb.Size = UDim2.new(0, 42, 0, 22)
-	lb.Position = UDim2.new(1, -94, 0.5, -11)
-	lb.BackgroundColor3 = Color3.fromRGB(130, 95, 45)
-	lb.TextColor3 = Color3.fromRGB(255, 255, 255)
-	lb.Font = Enum.Font.GothamBold
-	lb.TextSize = 11
-	Instance.new("UICorner", lb).CornerRadius = UDim.new(0, 4)
-
-	local kb
-	kb = UI.btn(UI.Player, r, State.LoopKillPlayer == plr and "LKill*" or "LKill", function()
-		Fn.toggleLoopKill(plr)
-		kb.Text = State.LoopKillPlayer == plr and "LKill*" or "LKill"
-	end)
-	kb.Size = UDim2.new(0, 44, 0, 22)
-	kb.Position = UDim2.new(1, -48, 0.5, -11)
-	kb.BackgroundColor3 = Color3.fromRGB(125, 45, 95)
-	kb.TextColor3 = Color3.fromRGB(255, 255, 255)
-	kb.Font = Enum.Font.GothamBold
-	kb.TextSize = 11
-	Instance.new("UICorner", kb).CornerRadius = UDim.new(0, 4)
-	UI.addRow(sec, r)
-
-	return {plr = plr, baseName = baseName, label = lbl, lastTag = tag}
-end
-
---// Pages
-do
-	local t1 = UI.tab("Main")
-	local cs = UI.section(t1, "Cash Collectors")
-	UI.action(UI.Static, cs, "Collect Starter Cash", function() Fn.collectCash(1) end)
-	UI.action(UI.Static, cs, "Collect 2nd Cash", function() Fn.collectCash(2) end)
-	UI.action(UI.Static, cs, "Collect 3rd Cash", function() Fn.collectCash(3) end)
-
-	local as = UI.section(t1, "Base Automation")
-	UI.toggle(as, "Auto Repair Base Items", State.AutoRepair, function(v) State.AutoRepair = v end)
-	UI.toggle(as, "Auto Rebirth", State.AutoRebirth, function(v) State.AutoRebirth = v end)
-	UI.toggle(as, "Auto Hand Pump", State.AutoPump, function(v) State.AutoPump = v end)
-	UI.slider(as, "Pump Time (s)", State.PumpTime, 5, 60, 5, function(v) State.PumpTime = v end)
-
-	local crs = UI.section(t1, "Part Crates")
-	local cLbls = {}
-	for _, pfx in ipairs(cratePrefixes) do
-		cLbls[pfx] = UI.statusRow(crs, pfx .. "_*: 0 Found")
-	end
-	UI.toggle(crs, "Auto Collect Crates", State.AutoCollectCrates, function(v) State.AutoCollectCrates = v end)
-	UI.toggle(crs, "Farm Land Crates", State.FarmLandCrates, function(v) State.FarmLandCrates = v end)
-	UI.toggle(crs, "Farm Air Crates", State.FarmAirCrates, function(v) State.FarmAirCrates = v end)
-	UI.toggle(crs, "Farm Naval Crates", State.FarmNavalCrates, function(v) State.FarmNavalCrates = v end)
-	UI.toggle(crs, "Crate -> Sell for Cash", State.CrateSell, function(v) State.CrateSell = v end)
-	UI.toggle(crs, "Crate -> Upgrade Base", State.CrateUpgrade, function(v) State.CrateUpgrade = v end)
-
-	local cos = UI.section(t1, "Cosmic Fragments")
-	local coLbl = UI.statusRow(cos, "CosmicFragment: [NONE]")
-	local coBtn = UI.action(UI.Static, cos, "Collect Cosmic Fragments (0)", function()
+local coLbl = cosmicGb:AddLabel("CosmicFragment: [NONE]")
+local coBtn = cosmicGb:AddButton({
+	Text = "Collect Cosmic Fragments (0)",
+	Func = function()
 		if State.Pumping then return end
 		local frs = Fn.cosmics()
 		if #frs == 0 then Fn.notify("No cosmic fragments") return end
@@ -2915,21 +2350,38 @@ do
 		if orig then Fn.tp(orig) end
 		State.Pumping = false
 		Fn.notify(string.format("Collected %d/%d cosmic fragment(s)", n, #frs))
-	end)
-	UI.toggle(cos, "Auto Collect Cosmic Fragments", State.AutoCollectCosmic, function(v) State.AutoCollectCosmic = v end)
+	end,
+})
+cosmicGb:AddToggle("AutoCollectCosmic", {
+	Text = "Auto Collect Cosmic Fragments",
+	Default = State.AutoCollectCosmic,
+	Callback = function(v) State.AutoCollectCosmic = v end,
+})
 
-	local rs = UI.section(t1, "Rig Status")
-	local rLbls = {}
-	for _, nm in ipairs(rigNames) do
-		rLbls[nm] = UI.statusRow(rs, nm .. ": Inactive")
-	end
+local rLbls = {}
+for _, nm in ipairs(rigNames) do
+	rLbls[nm] = rigGb:AddLabel(nm .. ": Inactive")
+end
+rigGb:AddToggle("OilSell", {
+	Text = "Capture Oil -> Sell for Cash",
+	Default = State.OilSell,
+	Callback = function(v)
+		State.OilSell = v
+		if not v and not State.OilUpgrade then State.Pumping = false end
+	end,
+})
+rigGb:AddToggle("OilUpgrade", {
+	Text = "Capture Oil -> Upgrade Base",
+	Default = State.OilUpgrade,
+	Callback = function(v)
+		State.OilUpgrade = v
+		if not v and not State.OilSell then State.Pumping = false end
+	end,
+})
 
-	local osSec = UI.section(t1, "Oil Barrels (Rigs + Warehouses)")
-	UI.toggle(osSec, "Capture Oil -> Sell for Cash", State.OilSell, function(v) State.OilSell = v if not v and not State.OilUpgrade then State.Pumping = false end end)
-	UI.toggle(osSec, "Capture Oil -> Upgrade Base", State.OilUpgrade, function(v) State.OilUpgrade = v if not v and not State.OilSell then State.Pumping = false end end)
-
-	local ws = UI.section(t1, "World Events")
-	local bCash = UI.action(UI.Static, ws, "Claim Cash Airdrop", function()
+local bCash = worldGb:AddButton({
+	Text = "Claim Cash Airdrop",
+	Func = function()
 		local c = Fn.airdrops()
 		local h = Fn.hrp()
 		if #c == 0 or not h then return end
@@ -2938,8 +2390,11 @@ do
 			if Fn.collectWorldItem(o, 5, false) then task.wait(0.5) end
 		end
 		Fn.tp(orig)
-	end)
-	local bOilD = UI.action(UI.Static, ws, "Claim Oil -> Deposit", function()
+	end,
+})
+local bOilD = worldGb:AddButton({
+	Text = "Claim Oil -> Deposit",
+	Func = function()
 		local _, o = Fn.airdrops()
 		local h = Fn.hrp()
 		if #o == 0 or not h then return end
@@ -2948,8 +2403,11 @@ do
 			if Fn.collectWorldItem(it, State.OilHold, false) then Fn.deliverDeposit(false) end
 		end
 		Fn.tp(orig)
-	end)
-	local bOilU = UI.action(UI.Static, ws, "Claim Oil -> Upgrade", function()
+	end,
+})
+local bOilU = worldGb:AddButton({
+	Text = "Claim Oil -> Upgrade",
+	Func = function()
 		local _, o = Fn.airdrops()
 		local h = Fn.hrp()
 		if #o == 0 or not h then return end
@@ -2958,8 +2416,11 @@ do
 			if Fn.collectWorldItem(it, State.OilHold, false) then Fn.deliverDeposit(true) end
 		end
 		Fn.tp(orig)
-	end)
-	local bRes = UI.action(UI.Static, ws, "Claim Research Airdrop (0)", function()
+	end,
+})
+local bRes = worldGb:AddButton({
+	Text = "Claim Research Airdrop (0)",
+	Func = function()
 		local _, _, r = Fn.airdrops()
 		local h = Fn.hrp()
 		if #r == 0 or not h then Fn.notify("No research airdrops") return end
@@ -2968,104 +2429,134 @@ do
 			Fn.collectWorldItem(it, State.OpsHoldTime, true)
 		end
 		Fn.tp(orig)
-	end)
-	UI.action(UI.Static, ws, "Capture Point (25s)", function()
+	end,
+})
+worldGb:AddButton({
+	Text = "Capture Point (25s)",
+	Func = function()
 		local pt = Workspace:FindFirstChild("Game Systems") and Workspace["Game Systems"]:FindFirstChild("CapturePoint")
 			and Workspace["Game Systems"].CapturePoint:FindFirstChild("Flag")
 			and Workspace["Game Systems"].CapturePoint.Flag:FindFirstChildWhichIsA("BasePart", true)
 		local h = Fn.hrp()
-		if pt and h then local orig = h.Position Fn.tp(pt.Position + Vector3.new(0, 3, 0)) task.wait(25) Fn.tp(orig) end
-	end)
+		if pt and h then
+			local orig = h.Position
+			Fn.tp(pt.Position + Vector3.new(0, 3, 0))
+			task.wait(25)
+			Fn.tp(orig)
+		end
+	end,
+})
 
-	task.spawn(function()
-		while true do
-			task.wait(1)
-			local counts = {Land = 0, Air = 0, Naval = 0}
-			for _, cr in ipairs(Fn.crates(false)) do counts[cr.Category] = (counts[cr.Category] or 0) + 1 end
-			for _, pfx in ipairs(cratePrefixes) do
-				local n = counts[pfx] or 0
-				cLbls[pfx].Text = n > 0 and string.format("%s_*: [%d AVAILABLE]", pfx, n) or (pfx .. "_*: [NONE]")
-				cLbls[pfx].TextColor3 = n > 0 and Color3.fromRGB(150, 255, 150) or Color3.fromRGB(150, 150, 150)
+task.spawn(function()
+	while true do
+		task.wait(1)
+		local counts = {Land = 0, Air = 0, Naval = 0}
+		for _, cr in ipairs(Fn.crates(false)) do counts[cr.Category] = (counts[cr.Category] or 0) + 1 end
+		for _, pfx in ipairs(cratePrefixes) do
+			local n = counts[pfx] or 0
+			safeSetText(cLbls[pfx], n > 0 and string.format("%s_*: [%d AVAILABLE]", pfx, n) or (pfx .. "_*: [NONE]"))
+		end
+
+		local frs = Fn.cosmics()
+		safeSetText(coLbl, #frs > 0 and string.format("CosmicFragment: [%d AVAILABLE]", #frs) or "CosmicFragment: [NONE]")
+		pcall(function() coBtn.Text = string.format("Collect Cosmic Fragments (%d)", #frs) end)
+
+		local bf = Workspace:FindFirstChild("Game Systems") and Workspace["Game Systems"]:FindFirstChild("Collectibles Workspace")
+			and Workspace["Game Systems"]["Collectibles Workspace"]:FindFirstChild("OilBarrel")
+		for _, nm in ipairs(rigNames) do
+			local br = nil
+			if bf then for _, ch in ipairs(bf:GetChildren()) do if string.find(ch.Name, nm) then br = ch break end end end
+			if br then
+				local ft = br:FindFirstChild("DisplayPart") and br.DisplayPart:FindFirstChild("StatusGui") and br.DisplayPart.StatusGui:FindFirstChild("FillText")
+				local tx = ""
+				if ft then pcall(function() tx = tostring(ft.Text or "") end) end
+				safeSetText(rLbls[nm], nm .. (tx == "Ready!" and ": [READY]" or ": [FILLING...]"))
+			else
+				safeSetText(rLbls[nm], nm .. ": [NOT SPAWNED]")
 			end
-			local frs = Fn.cosmics()
-			coLbl.Text = #frs > 0 and string.format("CosmicFragment: [%d AVAILABLE]", #frs) or "CosmicFragment: [NONE]"
-			coLbl.TextColor3 = #frs > 0 and Color3.fromRGB(170, 200, 255) or Color3.fromRGB(150, 150, 150)
-			coBtn.Text = string.format("Collect Cosmic Fragments (%d)", #frs)
+		end
 
-			local bf = Workspace:FindFirstChild("Game Systems") and Workspace["Game Systems"]:FindFirstChild("Collectibles Workspace")
-				and Workspace["Game Systems"]["Collectibles Workspace"]:FindFirstChild("OilBarrel")
-			for _, nm in ipairs(rigNames) do
-				local br = nil
-				if bf then for _, ch in ipairs(bf:GetChildren()) do if string.find(ch.Name, nm) then br = ch break end end end
-				if br then
-					local ft = br:FindFirstChild("DisplayPart") and br.DisplayPart:FindFirstChild("StatusGui") and br.DisplayPart.StatusGui:FindFirstChild("FillText")
-					local tx = ""
-					if ft then pcall(function() tx = tostring(ft.Text or "") end) end
-					rLbls[nm].Text = nm .. (tx == "Ready!" and ": [READY]" or ": [FILLING...]")
-					rLbls[nm].TextColor3 = tx == "Ready!" and Color3.fromRGB(150, 255, 150) or Color3.fromRGB(255, 200, 100)
-				else
-					rLbls[nm].Text = nm .. ": [NOT SPAWNED]"
-					rLbls[nm].TextColor3 = Color3.fromRGB(150, 150, 150)
-				end
-			end
-
-			local c, o, r = Fn.airdrops()
+		local c, o, r = Fn.airdrops()
+		pcall(function()
 			bCash.Text = string.format("Claim Cash Airdrop (%d)", #c)
 			bOilD.Text = string.format("Claim Oil -> Deposit (%d)", #o)
 			bOilU.Text = string.format("Claim Oil -> Upgrade (%d)", #o)
 			bRes.Text = string.format("Claim Research Airdrop (%d)", #r)
-		end
-	end)
-end
+		end)
+	end
+end)
 
-do
-	local t2 = UI.tab("Player")
-	local actSec = UI.section(t2, "Combat & Loadout")
-	local gunSec = UI.section(t2, "Gun Givers (0)")
-	local plrSec = UI.section(t2, "Online Players (0)")
+--// 2. Player Tab
+local PlayerTab = Window:AddTab("Player", "user")
+local combatGb = PlayerTab:AddGroupbox({ Side = "Left", Name = "Combat & Loadout", IconName = "crosshair" })
+local gunGb = PlayerTab:AddGroupbox({ Side = "Left", Name = "Gun Givers", IconName = "shield" })
+local plrGb = PlayerTab:AddGroupbox({ Side = "Right", Name = "Online Players", IconName = "users" })
 
-	UI.dropdown(actSec, "Kill Spot", function()
-		return State.KillOffsetMode
-	end, function()
-		return killModes
-	end, function(val)
-		State.KillOffsetMode = tostring(val)
-	end)
-	UI.slider(actSec, "Kill Distance (studs)", State.KillDistance, 1, 20, 1, function(v) State.KillDistance = v end)
-	UI.action(UI.Static, actSec, "Equip Toolbar Weapon", function()
+combatGb:AddDropdown("KillSpotMode", {
+	Text = "Kill Spot",
+	Values = killModes,
+	Default = State.KillOffsetMode,
+	Callback = function(val)
+		if val then State.KillOffsetMode = tostring(val) end
+	end,
+})
+combatGb:AddSlider("KillDistance", {
+	Text = "Kill Distance (studs)",
+	Default = State.KillDistance,
+	Min = 1,
+	Max = 20,
+	Rounding = 0,
+	Callback = function(v) State.KillDistance = v end,
+})
+combatGb:AddButton({
+	Text = "Equip Toolbar Weapon",
+	Func = function()
 		local w = Fn.equipToolbarWeapon()
 		if w then Fn.notify("Equipped " .. w.Name) else Fn.notify("No toolbar weapon found") end
-	end)
-	UI.action(UI.Static, actSec, "Remove All from Backpack", function()
+	end,
+})
+combatGb:AddButton({
+	Text = "Remove All from Backpack",
+	Func = function()
 		Fn.clearBackpack()
-	end)
-	UI.toggle(actSec, "Auto Delete M17 on Respawn", State.AutoDeleteM17, function(v)
+	end,
+})
+combatGb:AddToggle("AutoDeleteM17", {
+	Text = "Auto Delete M17 on Respawn",
+	Default = State.AutoDeleteM17,
+	Callback = function(v)
 		State.AutoDeleteM17 = v
 		if v then
 			local n = Fn.deleteM17Now()
 			if n > 0 then Fn.notify(string.format("Deleted %d M17", n)) end
 		end
-	end)
-	UI.action(UI.Static, actSec, "Stop Loop TP / Loop Kill / Unseat", function()
+	end,
+})
+combatGb:AddButton({
+	Text = "Stop Loop TP / Loop Kill / Unseat",
+	Func = function()
 		State.LoopTpPlayer = nil
 		State.LoopKillPlayer = nil
 		if State.SavedKillSpot and Fn.hrp() then Fn.tp(State.SavedKillSpot) end
 		Fn.unseat()
 		Fn.notify("Stopped loops & unseated")
-	end)
+	end,
+})
 
-	local gunCache = {}
-	local gunDd = UI.dropdown(gunSec, "Gun", function()
-		return State.SelectedGunName or "[None]"
-	end, function()
-		local labels = {}
-		for _, g in ipairs(gunCache) do table.insert(labels, g.GunName) end
-		return labels
-	end, function(val)
-		State.SelectedGunName = tostring(val)
-	end)
+local gunCache = {}
+local gunDd = gunGb:AddDropdown("SelectedGun", {
+	Text = "Gun",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function(val)
+		if val and val ~= "[None]" then State.SelectedGunName = tostring(val) end
+	end,
+})
 
-	UI.action(UI.Static, gunSec, "Equip Selected Gun", function()
+gunGb:AddButton({
+	Text = "Equip Selected Gun",
+	Func = function()
 		for _, g in ipairs(gunCache) do
 			if g.GunName == State.SelectedGunName then
 				Fn.equipGun(g)
@@ -3074,475 +2565,577 @@ do
 		end
 		if #gunCache > 0 then
 			State.SelectedGunName = gunCache[1].GunName
-			gunDd.refresh()
+			safeSetValues(gunDd, {gunCache[1].GunName}, gunCache[1].GunName)
 			Fn.equipGun(gunCache[1])
 		else
 			Fn.notify("No Gun Giver found in PurchasedObjects")
 		end
-	end)
+	end,
+})
 
-	local function syncGuns()
-		local guns = Fn.ownedGunGivers()
-		gunCache = guns
-		gunSec.title.Text = string.format("Gun Givers (%d)", #guns)
-		if #guns == 0 then
-			State.SelectedGunName = nil
-		else
-			local found = false
-			for _, g in ipairs(guns) do
-				if g.GunName == State.SelectedGunName then found = true break end
-			end
-			if not found then State.SelectedGunName = guns[1].GunName end
+local function syncGuns()
+	local guns = Fn.ownedGunGivers()
+	gunCache = guns
+	local labels = {}
+	for _, g in ipairs(guns) do table.insert(labels, g.GunName) end
+	if #guns == 0 then
+		State.SelectedGunName = nil
+		safeSetValues(gunDd, {"[None]"}, "[None]")
+	else
+		local found = false
+		for _, g in ipairs(guns) do
+			if g.GunName == State.SelectedGunName then found = true break end
 		end
-		gunDd.refresh()
+		if not found then State.SelectedGunName = guns[1].GunName end
+		safeSetValues(gunDd, labels, State.SelectedGunName)
 	end
-	syncGuns()
+end
+syncGuns()
 
-	local playerRowRefs = {}
-	local lastPlrSig = nil
-	local function refreshPlayerTags()
-		for _, ref in ipairs(playerRowRefs) do
-			if ref.plr and ref.plr.Parent == Players and ref.label and ref.label.Parent then
-				local t = Fn.playerStatusTag(ref.plr)
-				if t ~= ref.lastTag then
-					ref.lastTag = t
-					ref.label.Text = string.format("%s [%s]", ref.baseName, t)
-				end
-			end
+local playerMap = {}
+local plrDd = plrGb:AddDropdown("PlayerTargetSelect", {
+	Text = "Select Player",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function(val)
+		local entry = val and playerMap[tostring(val)]
+		if entry and entry.Parent == Players then
+			State.SelectedTarget = entry
 		end
+	end,
+})
+local plrStatusLbl = plrGb:AddLabel("Selected: None")
+
+local function resolveSelectedPlayer()
+	if State.SelectedTarget and State.SelectedTarget.Parent == Players then
+		return State.SelectedTarget
 	end
-
-	local function syncPlrs()
-		local others = {}
-		for _, p in ipairs(Players:GetPlayers()) do if p ~= lp then table.insert(others, p) end end
-		table.sort(others, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
-		local parts = {}
-		for _, p in ipairs(others) do table.insert(parts, tostring(p.UserId) .. ":" .. p.DisplayName) end
-		local sig = table.concat(parts, "|")
-		plrSec.title.Text = string.format("Online Players (%d)", #others)
-		if sig == lastPlrSig then
-			refreshPlayerTags()
-			return
-		end
-		lastPlrSig = sig
-		UI.Player = {}
-		table.clear(playerRowRefs)
-		UI.clearRows(plrSec)
-		if #others == 0 then
-			UI.statusRow(plrSec, "No other players in server").TextColor3 = Color3.fromRGB(150, 150, 160)
-		else
-			for _, p in ipairs(others) do
-				table.insert(playerRowRefs, UI.playerRow(plrSec, p))
-			end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp then
+			State.SelectedTarget = p
+			return p
 		end
 	end
-	syncPlrs()
-	Players.PlayerAdded:Connect(function() task.defer(syncPlrs) end)
-	Players.PlayerRemoving:Connect(function() task.defer(syncPlrs) end)
-
-	task.spawn(function()
-		while true do
-			task.wait(1.5)
-			syncGuns()
-			syncPlrs()
-		end
-	end)
+	return nil
 end
 
---// Troll Tab
-do
-	local tTroll = UI.tab("Troll")
-	local quickSpawnSec = UI.section(tTroll, "Quick Spawn & Car Rig")
-	local trollCtrlSec = UI.section(tTroll, "LTpC & Shield Controls")
-	local trollPlrSec = UI.section(tTroll, "Players (LTpC)")
+plrGb:AddButton({
+	Text = "TP to Player",
+	Func = function()
+		local p = resolveSelectedPlayer()
+		if p then Fn.tpPlr(p) else Fn.notify("No target available") end
+	end,
+})
+plrGb:AddButton({
+	Text = "Bring Mount to Player",
+	Func = function()
+		local p = resolveSelectedPlayer()
+		if p then Fn.bringMountToPlr(p, State.SelectedMount) else Fn.notify("No target available") end
+	end,
+})
+plrGb:AddButton({
+	Text = "Kill Once",
+	Func = function()
+		local p = resolveSelectedPlayer()
+		if p then Fn.killOnce(p) else Fn.notify("No target available") end
+	end,
+})
+plrGb:AddButton({
+	Text = "Toggle Loop TP",
+	Func = function()
+		local p = resolveSelectedPlayer()
+		if p then Fn.toggleLoopTp(p) else Fn.notify("No target available") end
+	end,
+})
+plrGb:AddButton({
+	Text = "Toggle Loop Kill",
+	Func = function()
+		local p = resolveSelectedPlayer()
+		if p then Fn.toggleLoopKill(p) else Fn.notify("No target available") end
+	end,
+})
 
-	UI.mountSpawnerBlock(quickSpawnSec)
+local function syncPlrs()
+	local others = {}
+	for _, p in ipairs(Players:GetPlayers()) do if p ~= lp then table.insert(others, p) end end
+	table.sort(others, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
 
-	local carActionRow = UI.row(quickSpawnSec)
-	local saveBtn = UI.btn(UI.Static, carActionRow, "Save Car", function()
-		Fn.saveNearbyCar()
-	end)
-	saveBtn.Size = UDim2.new(0.5, -4, 0, 25)
-	saveBtn.Position = UDim2.new(0, 0, 0.5, -12.5)
-	saveBtn.BackgroundColor3 = Color3.fromRGB(52, 72, 108)
-	saveBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	saveBtn.Font = Enum.Font.GothamBold
-	saveBtn.TextSize = 11
-	Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 5)
-
-	local specBtn = UI.btn(UI.Static, carActionRow, "Spec Car: OFF", function()
-		Fn.toggleSpecSavedCar()
-	end)
-	specBtn.Size = UDim2.new(0.5, -4, 0, 25)
-	specBtn.Position = UDim2.new(0.5, 4, 0.5, -12.5)
-	specBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 54)
-	specBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	specBtn.Font = Enum.Font.GothamBold
-	specBtn.TextSize = 11
-	Instance.new("UICorner", specBtn).CornerRadius = UDim.new(0, 5)
-	UI.addRow(quickSpawnSec, carActionRow)
-
-	local shieldLbl = UI.statusRow(trollCtrlSec, "Shield: OFF")
-
-	local function formatTrollPlayerLabel(p, includeUser)
-		local suffix = (p == lp) and " [You]" or ""
-		if includeUser and p.DisplayName ~= p.Name then
-			return string.format("%s (@%s)%s [%s]", p.DisplayName, p.Name, suffix, Fn.playerStatusTag(p))
+	table.clear(playerMap)
+	local labels = {}
+	local currentKey = nil
+	for _, p in ipairs(others) do
+		local tag = Fn.playerStatusTag(p)
+		local baseName = p.DisplayName ~= p.Name and string.format("%s (@%s)", p.DisplayName, p.Name) or p.DisplayName
+		local label = string.format("%s [%s]", baseName, tag)
+		table.insert(labels, label)
+		playerMap[label] = p
+		if p == State.SelectedTarget then
+			currentKey = label
 		end
-		return string.format("%s%s [%s]", p.DisplayName, suffix, Fn.playerStatusTag(p))
 	end
 
-	local function getTrollCandidates()
-		local list = {}
-		if lp and lp.Parent == Players then
-			table.insert(list, lp)
+	if #labels == 0 then
+		safeSetValues(plrDd, {"[None]"}, "[None]")
+		safeSetText(plrStatusLbl, "No other players in server")
+	else
+		if not currentKey then
+			State.SelectedTarget = others[1]
+			currentKey = labels[1]
 		end
-		local others = {}
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= lp then table.insert(others, p) end
-		end
-		table.sort(others, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
-		for _, p in ipairs(others) do
-			table.insert(list, p)
-		end
-		return list
+		safeSetValues(plrDd, labels, currentKey)
+		local t = State.SelectedTarget
+		safeSetText(plrStatusLbl, string.format(
+			"Target: %s [%s] | LoopTP: %s | LoopKill: %s",
+			t.DisplayName,
+			Fn.playerStatusTag(t),
+			State.LoopTpPlayer == t and "ON" or "OFF",
+			State.LoopKillPlayer == t and "ON" or "OFF"
+		))
 	end
+end
+syncPlrs()
+Players.PlayerAdded:Connect(function() task.defer(syncPlrs) end)
+Players.PlayerRemoving:Connect(function() task.defer(syncPlrs) end)
 
-	local targetDd = UI.dropdown(trollCtrlSec, "Target", function()
-		local p = State.LtpcPlayer or State.SelectedTarget
-		if p and p.Parent == Players then
-			return formatTrollPlayerLabel(p, false)
-		end
-		return "[None]"
-	end, function()
-		local list = {}
-		for _, p in ipairs(getTrollCandidates()) do
-			table.insert(list, {
-				label = formatTrollPlayerLabel(p, true),
-				value = p,
-			})
-		end
-		return list
-	end, function(val)
-		if typeof(val) == "Instance" and val:IsA("Player") then
-			State.SelectedTarget = val
+task.spawn(function()
+	while true do
+		task.wait(1.5)
+		syncGuns()
+		syncPlrs()
+	end
+end)
+
+--// 3. Troll Tab
+local TrollTab = Window:AddTab("Troll", "zap")
+local carRigGb = TrollTab:AddGroupbox({ Side = "Left", Name = "Quick Spawn & Car Rig", IconName = "car" })
+local ltpcGb = TrollTab:AddGroupbox({ Side = "Right", Name = "LTpC & Shield Controls", IconName = "activity" })
+
+addMountSpawnerControls(carRigGb)
+local savedCarLbl = carRigGb:AddLabel("Saved Car: None")
+
+carRigGb:AddButton({
+	Text = "Save Nearby Car",
+	Func = function() Fn.saveNearbyCar() end,
+})
+carRigGb:AddButton({
+	Text = "Toggle Spec Saved Car",
+	Func = function() Fn.toggleSpecSavedCar() end,
+})
+
+local shieldStatusLbl = ltpcGb:AddLabel("Shield: OFF")
+
+local function formatTrollPlayerLabel(p, includeUser)
+	local suffix = (p == lp) and " [You]" or ""
+	if includeUser and p.DisplayName ~= p.Name then
+		return string.format("%s (@%s)%s [%s]", p.DisplayName, p.Name, suffix, Fn.playerStatusTag(p))
+	end
+	return string.format("%s%s [%s]", p.DisplayName, suffix, Fn.playerStatusTag(p))
+end
+
+local function getTrollCandidates()
+	local list = {}
+	if lp and lp.Parent == Players then
+		table.insert(list, lp)
+	end
+	local others = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp then table.insert(others, p) end
+	end
+	table.sort(others, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
+	for _, p in ipairs(others) do
+		table.insert(list, p)
+	end
+	return list
+end
+
+local trollMap = {}
+local trollTargetDd = ltpcGb:AddDropdown("LtpcTarget", {
+	Text = "Target",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function(val)
+		local p = val and trollMap[tostring(val)]
+		if typeof(p) == "Instance" and p:IsA("Player") then
+			State.SelectedTarget = p
 			if syncTrollVisuals then syncTrollVisuals() end
 		end
-	end)
+	end,
+})
 
-	UI.dropdown(trollCtrlSec, "LTpC Mode", function()
-		return State.LtpcMode
-	end, function()
-		return ltpcModes
-	end, function(val)
-		State.LtpcMode = tostring(val)
-		Fn.notify("LTpC Mode: " .. State.LtpcMode)
-	end)
-
-	UI.inputBox(trollCtrlSec, "Orbit Radius (studs)", State.LtpcOrbitRadius, 1, 150, function(v)
-		State.LtpcOrbitRadius = v
-	end)
-
-	UI.inputBox(trollCtrlSec, "Orbit Speed", State.LtpcOrbitSpeed, 0.2, 30, function(v)
-		State.LtpcOrbitSpeed = v
-	end)
-
-	local lockYeetRow = UI.row(trollCtrlSec)
-	local lockBtn = UI.btn(UI.Static, lockYeetRow, "Lock LTpC", function()
-		local p = State.LtpcPlayer or State.SelectedTarget
-		if not p or p.Parent ~= Players then
-			p = lp
+ltpcGb:AddDropdown("LtpcMode", {
+	Text = "LTpC Mode",
+	Values = ltpcModes,
+	Default = State.LtpcMode,
+	Callback = function(val)
+		if val then
+			State.LtpcMode = tostring(val)
+			Fn.notify("LTpC Mode: " .. State.LtpcMode)
 		end
+	end,
+})
+
+ltpcGb:AddInput("LtpcOrbitRadius", {
+	Text = "Orbit Radius (studs)",
+	Default = tostring(State.LtpcOrbitRadius),
+	Numeric = true,
+	Finished = true,
+	Callback = function(v)
+		local n = tonumber(v)
+		if n then State.LtpcOrbitRadius = math.clamp(n, 1, 150) end
+	end,
+})
+
+ltpcGb:AddInput("LtpcOrbitSpeed", {
+	Text = "Orbit Speed",
+	Default = tostring(State.LtpcOrbitSpeed),
+	Numeric = true,
+	Finished = true,
+	Callback = function(v)
+		local n = tonumber(v)
+		if n then State.LtpcOrbitSpeed = math.clamp(n, 0.2, 30) end
+	end,
+})
+
+ltpcGb:AddButton({
+	Text = "Lock / Unlock LTpC",
+	Func = function()
+		local p = State.LtpcPlayer or State.SelectedTarget or lp
 		if p then Fn.toggleLtpc(p) else Fn.notify("No target player available") end
-	end)
-	lockBtn.Size = UDim2.new(0.5, -4, 0, 25)
-	lockBtn.Position = UDim2.new(0, 0, 0.5, -12.5)
-	lockBtn.BackgroundColor3 = Color3.fromRGB(55, 110, 75)
-	lockBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	lockBtn.Font = Enum.Font.GothamBold
-	lockBtn.TextSize = 11
-	Instance.new("UICorner", lockBtn).CornerRadius = UDim.new(0, 5)
+	end,
+})
 
-	local yeetBtn = UI.btn(UI.Static, lockYeetRow, "Yeet Target", function()
+ltpcGb:AddButton({
+	Text = "Yeet Target",
+	Func = function()
 		Fn.yeetTarget(State.LtpcPlayer or State.SelectedTarget)
-	end)
-	yeetBtn.Size = UDim2.new(0.5, -4, 0, 25)
-	yeetBtn.Position = UDim2.new(0.5, 4, 0.5, -12.5)
-	yeetBtn.BackgroundColor3 = Color3.fromRGB(165, 65, 55)
-	yeetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	yeetBtn.Font = Enum.Font.GothamBold
-	yeetBtn.TextSize = 11
-	Instance.new("UICorner", yeetBtn).CornerRadius = UDim.new(0, 5)
-	UI.addRow(trollCtrlSec, lockYeetRow)
+	end,
+})
 
-	local shieldBtn = UI.action(UI.Static, trollCtrlSec, "Toggle Car Shield (Bodyguard)", function()
+ltpcGb:AddButton({
+	Text = "Toggle Car Shield (Bodyguard)",
+	Func = function()
 		Fn.toggleCarShield()
-	end)
+	end,
+})
 
-	local trollRowBtns = {}
-	syncTrollVisuals = function()
-		local carName = (State.LtpcSavedModel and State.LtpcSavedModel.Name)
-			or (State.LtpcSavedAnchor and State.LtpcSavedAnchor.Name)
-		saveBtn.Text = carName and ("Saved: " .. tostring(carName)) or "Save Car"
-		saveBtn.BackgroundColor3 = carName and Color3.fromRGB(46, 98, 72) or Color3.fromRGB(52, 72, 108)
+syncTrollVisuals = function()
+	local carName = (State.LtpcSavedModel and State.LtpcSavedModel.Name)
+		or (State.LtpcSavedAnchor and State.LtpcSavedAnchor.Name)
+	safeSetText(savedCarLbl, string.format(
+		"Saved: %s | Spec: %s",
+		tostring(carName or "None"),
+		State.LtpcSpecActive and "ON" or "OFF"
+	))
 
-		specBtn.Text = State.LtpcSpecActive and "Spec Car: ON" or "Spec Car: OFF"
-		specBtn.BackgroundColor3 = State.LtpcSpecActive and Color3.fromRGB(75, 110, 175) or Color3.fromRGB(45, 45, 54)
-
-		local activeTarget = State.LtpcPlayer or State.SelectedTarget
-		if activeTarget and activeTarget.Parent ~= Players then
-			activeTarget = nil
-		end
-		lockBtn.Text = State.LtpcPlayer and "Unlock LTpC*" or "Lock LTpC"
-		lockBtn.BackgroundColor3 = State.LtpcPlayer and Color3.fromRGB(165, 75, 55) or Color3.fromRGB(55, 110, 75)
-		yeetBtn.Text = State.YeetBusy and "Yeeting..." or "Yeet Target"
-
-		if State.CarShieldActive then
-			shieldLbl.Text = "Shield: ON (" .. tostring(carName or "Car") .. ")"
-			shieldLbl.TextColor3 = Color3.fromRGB(150, 255, 175)
-			shieldBtn.BackgroundColor3 = Color3.fromRGB(46, 98, 72)
-		else
-			shieldLbl.Text = "Shield: OFF"
-			shieldLbl.TextColor3 = Color3.fromRGB(180, 180, 190)
-			shieldBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 55)
-		end
-
-		for key, item in pairs(trollRowBtns) do
-			local plr = item.plr
-			local btn = item.btn
-			local lbl = item.label
-			local active = (State.LtpcPlayer ~= nil and State.LtpcPlayer == plr)
-				or (State.LtpcKey ~= nil and State.LtpcKey == key)
-			btn.Text = active and "LTpC*" or "LTpC"
-			btn.BackgroundColor3 = active and Color3.fromRGB(165, 75, 55) or Color3.fromRGB(55, 120, 75)
-			if lbl and lbl.Parent and plr and plr.Parent == Players then
-				lbl.Text = formatTrollPlayerLabel(plr, true)
-			end
-		end
-
-		if targetDd and targetDd.refresh then
-			targetDd.refresh()
-		end
+	local activeTarget = State.LtpcPlayer or State.SelectedTarget
+	if activeTarget and activeTarget.Parent ~= Players then
+		activeTarget = nil
 	end
 
-	local function addTrollPlayerRow(sec, plr)
-		local r = UI.row(sec)
-		local lbl = UI.label(r, formatTrollPlayerLabel(plr, true), -85)
-		lbl.TextSize = 12
-
-		local key = ltpcPlayerKey(plr)
-		local b = UI.btn(UI.Troll, r, "LTpC", function()
-			Fn.toggleLtpc(plr)
-		end)
-		b.Size = UDim2.new(0, 62, 0, 22)
-		b.Position = UDim2.new(1, -70, 0.5, -11)
-		b.BackgroundColor3 = Color3.fromRGB(55, 120, 75)
-		b.TextColor3 = Color3.fromRGB(255, 255, 255)
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 11
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-
-		trollRowBtns[key] = {plr = plr, btn = b, label = lbl}
-		UI.addRow(sec, r)
+	if State.CarShieldActive then
+		safeSetText(shieldStatusLbl, string.format(
+			"Shield: ON (%s) | LTpC: %s",
+			tostring(carName or "Car"),
+			activeTarget and ("@" .. activeTarget.Name) or "None"
+		))
+	else
+		safeSetText(shieldStatusLbl, string.format(
+			"Shield: OFF | LTpC: %s",
+			State.LtpcPlayer and ("LOCKED @" .. State.LtpcPlayer.Name) or (activeTarget and ("@" .. activeTarget.Name) or "None")
+		))
 	end
 
-	local lastTrollPlrSig = nil
-	local function syncTrollPlrs()
-		local candidates = getTrollCandidates()
-		local parts = {}
-		for _, p in ipairs(candidates) do table.insert(parts, tostring(p.UserId) .. ":" .. p.DisplayName) end
-		local sig = table.concat(parts, "|")
-		trollPlrSec.title.Text = string.format("Players (%d)", #candidates)
-		if sig == lastTrollPlrSig then
-			syncTrollVisuals()
-			return
+	table.clear(trollMap)
+	local labels = {}
+	local selectedLabel = nil
+	for _, p in ipairs(getTrollCandidates()) do
+		local lbl = formatTrollPlayerLabel(p, true)
+		table.insert(labels, lbl)
+		trollMap[lbl] = p
+		if p == activeTarget then
+			selectedLabel = lbl
 		end
-		lastTrollPlrSig = sig
-		UI.Troll = {}
-		table.clear(trollRowBtns)
-		UI.clearRows(trollPlrSec)
-		if #candidates == 0 then
-			UI.statusRow(trollPlrSec, "No players available").TextColor3 = Color3.fromRGB(150, 150, 160)
-		else
-			for _, p in ipairs(candidates) do addTrollPlayerRow(trollPlrSec, p) end
-		end
+	end
+	if #labels > 0 then
+		safeSetValues(trollTargetDd, labels, selectedLabel or labels[1])
+	else
+		safeSetValues(trollTargetDd, {"[None]"}, "[None]")
+	end
+end
+
+syncTrollVisuals()
+Players.PlayerAdded:Connect(function() task.defer(syncTrollVisuals) end)
+Players.PlayerRemoving:Connect(function(plr)
+	if State.LtpcPlayer == plr or State.LtpcKey == ltpcPlayerKey(plr) then
+		Fn.stopLtpc(nil)
+	end
+	task.defer(syncTrollVisuals)
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(1.5)
 		syncTrollVisuals()
 	end
+end)
 
-	syncTrollPlrs()
-	Players.PlayerAdded:Connect(function() task.defer(syncTrollPlrs) end)
-	Players.PlayerRemoving:Connect(function(plr)
-		if State.LtpcPlayer == plr or State.LtpcKey == ltpcPlayerKey(plr) then
-			Fn.stopLtpc(nil)
-		end
-		task.defer(syncTrollPlrs)
-	end)
+--// 4. Cars Tab
+local CarsTab = Window:AddTab("Cars", "truck")
+local vehCtrlGb = CarsTab:AddGroupbox({ Side = "Left", Name = "Vehicle Controls", IconName = "sliders" })
+local spawnGb = CarsTab:AddGroupbox({ Side = "Left", Name = "Spawn Mount", IconName = "plus-circle" })
+local resGb = CarsTab:AddGroupbox({ Side = "Right", Name = "Mount Research", IconName = "cpu" })
+local poiGb = CarsTab:AddGroupbox({ Side = "Right", Name = "Car POIs & Bases", IconName = "map-pin" })
 
-	task.spawn(function()
-		while true do
-			task.wait(1.5)
-			syncTrollPlrs()
-		end
-	end)
-end
-
-local function refreshBaseSection(sec, includeOwn)
-	if not TycoonsFolder then return end
-	local seen = {}
-	for _, r in ipairs(sec.rows) do
-		local l = r:FindFirstChildWhichIsA("TextLabel")
-		if l then seen[l.Text] = true end
-	end
-	local bases = {}
-	for _, ty in ipairs(TycoonsFolder:GetChildren()) do
-		local isM = (ty == mine)
-		if includeOwn or not isM then
-			local disp = isM and "Own Base" or ty.Name
-			if not getOwnerName(ty) then disp = disp .. " (Unclaimed)" end
-			table.insert(bases, {d = disp, t = Fn.basePart(ty), m = isM})
-		end
-	end
-	table.sort(bases, function(a, b)
-		if a.m ~= b.m then return a.m end
-		return a.d < b.d
-	end)
-	for _, b in ipairs(bases) do
-		if not seen[b.d] then
-			UI.action(UI.Static, sec, b.d, function()
-				if not b.t then return end
-				if includeOwn then
-					Fn.tp(b.t.Position + Vector3.new(0, 3, 0))
-				else
-					Fn.tpCarToSpot(b.t.Position, b.d)
-				end
-			end)
-		end
-	end
-end
-
-do
-	local t3 = UI.tab("Cars")
-	local cs = UI.section(t3, "Vehicle Controls")
-	UI.action(UI.Static, cs, "Move Car +20 Studs Forward", function() Fn.shiftCar(20) end)
-	UI.action(UI.Static, cs, "Bring Seated Car to Saved Spot", function()
+vehCtrlGb:AddButton({ Text = "Move Car +20 Studs Forward", Func = function() Fn.shiftCar(20) end })
+vehCtrlGb:AddButton({
+	Text = "Bring Seated Car to Saved Spot",
+	Func = function()
 		local _, seat, model = Fn.seatedVeh()
 		local dest = State.SavedCarSpot or (Fn.hrp() and Fn.hrp().Position)
 		if dest and (seat or model) then Fn.moveVehPos(seat, model, dest) end
-	end)
-	UI.action(UI.Static, cs, "TP to My Garage Floor", Fn.tpGarage)
-	UI.action(UI.Static, cs, "Unseat Character", Fn.unseat)
+	end,
+})
+vehCtrlGb:AddButton({ Text = "TP to My Garage Floor", Func = Fn.tpGarage })
+vehCtrlGb:AddButton({ Text = "Unseat Character", Func = Fn.unseat })
 
-	local spSec = UI.section(t3, "Spawn Mount")
-	UI.mountSpawnerBlock(spSec)
+addMountSpawnerControls(spawnGb)
 
-	local resSec = UI.section(t3, "Mount Research")
-	UI.dropdown(resSec, "Research", function()
-		return State.SelectedResearchType
-	end, function()
-		return researchTypes
-	end, function(val)
-		State.SelectedResearchType = tostring(val)
-	end)
-	UI.action(UI.Static, resSec, "Research", function()
+resGb:AddDropdown("ResearchType", {
+	Text = "Research Stat",
+	Values = researchTypes,
+	Default = State.SelectedResearchType,
+	Callback = function(val)
+		if val then State.SelectedResearchType = tostring(val) end
+	end,
+})
+resGb:AddButton({
+	Text = "Start Mount Research",
+	Func = function()
 		Fn.startMountResearch(State.SelectedMount, State.SelectedResearchType)
-	end)
+	end,
+})
 
-	local poiSec = UI.section(t3, "Car POIs")
-	UI.dropdown(poiSec, "Car POI", function()
-		return State.SelectedCarPoi
-	end, function()
-		return carPois
-	end, function(val)
-		State.SelectedCarPoi = tostring(val)
-	end)
-	UI.action(UI.Static, poiSec, "Go to Car POI", function()
+poiGb:AddDropdown("CarPoiSelect", {
+	Text = "Car POI",
+	Values = carPois,
+	Default = State.SelectedCarPoi,
+	Searchable = true,
+	Callback = function(val)
+		if val then State.SelectedCarPoi = tostring(val) end
+	end,
+})
+poiGb:AddButton({
+	Text = "Go to Car POI",
+	Func = function()
 		Fn.goCarPoi(State.SelectedCarPoi)
-	end)
+	end,
+})
 
-	local carBaseSec = UI.section(t3, "Car -> Other Bases")
-	task.spawn(function()
-		while true do
-			refreshBaseSection(carBaseSec, false)
-			task.wait(3)
+local carBaseMap = {}
+local carBaseDd = poiGb:AddDropdown("CarOtherBase", {
+	Text = "Car -> Other Base",
+	Values = {"[None]"},
+	Default = "[None]",
+	Callback = function() end,
+})
+poiGb:AddButton({
+	Text = "Send Car to Selected Base",
+	Func = function()
+		local val = carBaseDd and carBaseDd.Value
+		local entry = val and carBaseMap[tostring(val)]
+		if entry and entry.part and entry.part.Parent then
+			Fn.tpCarToSpot(entry.part.Position, entry.disp)
+		else
+			Fn.notify("Select a valid base first")
 		end
-	end)
-end
+	end,
+})
 
-local cashBuySec, medalBuySec, rebirthBuySec
-do
-	local t4 = UI.tab("Cash Buy")
-	local co = UI.section(t4, "Options")
-	UI.toggle(co, "Auto Buy Loop (Cash)", State.AutoBuyCash, function(v) State.AutoBuyCash = v end)
-	UI.toggle(co, "Hide Robux Items", State.HideRobux, function(v) State.HideRobux = v end)
-	UI.toggle(co, "Hide [FREE] / [INVITE] / [SPINNER]", State.HideSpecial, function(v) State.HideSpecial = v end)
-	cashBuySec = UI.section(t4, "Unpurchased Buttons")
-
-	local t5 = UI.tab("Medal Buy")
-	UI.toggle(UI.section(t5, "Options"), "Auto Buy Loop (Medals)", State.AutoBuyMedals, function(v) State.AutoBuyMedals = v end)
-	medalBuySec = UI.section(t5, "Medal Buttons")
-
-	local t6 = UI.tab("Rebirth Buy")
-	UI.toggle(UI.section(t6, "Options"), "Auto Buy Loop (Rebirth)", State.AutoBuyRebirth, function(v) State.AutoBuyRebirth = v end)
-	rebirthBuySec = UI.section(t6, "Rebirth Buttons")
-end
-
-do
-	local t7 = UI.tab("Teleports")
-	local tpSec = UI.section(t7, "All Teleports")
-
-	local function buildTpEntries()
-		local entries = {}
-		local function addEntry(label, kind, ref)
-			table.insert(entries, {
-				label = label,
-				value = label,
-				kind = kind,
-				ref = ref,
-			})
-		end
-
-		addEntry("[Airdrop] Cash Airdrop", "airdrop_cash")
-		addEntry("[Airdrop] Oil Airdrop", "airdrop_oil")
-
-		for _, nm in ipairs(rigNames) do
-			addEntry("[Rig] " .. nm, "rig", nm)
-		end
-
-		addEntry("[Deposit] Cash Deposit", "deposit_sell")
-		addEntry("[Deposit] Upgrade Deposit", "deposit_upgrade")
-		addEntry("[Easter Egg] Khor Virap Pit (Arevakhach)", "easter_arevakhach")
-
-		if TycoonsFolder then
-			local bases = {}
-			for _, ty in ipairs(TycoonsFolder:GetChildren()) do
-				local isM = (ty == mine)
-				local disp = isM and "Own Base" or ty.Name
-				if not getOwnerName(ty) then disp = disp .. " (Unclaimed)" end
-				table.insert(bases, {disp = disp, part = Fn.basePart(ty), isMine = isM})
-			end
-			table.sort(bases, function(a, b)
-				if a.isMine ~= b.isMine then return a.isMine end
-				return a.disp < b.disp
-			end)
-			for _, b in ipairs(bases) do
-				addEntry("[Base] " .. b.disp, "base_part", b.part)
+local function refreshCarBases()
+	if not TycoonsFolder then return end
+	table.clear(carBaseMap)
+	local labels = {}
+	for _, ty in ipairs(TycoonsFolder:GetChildren()) do
+		if ty ~= mine then
+			local disp = ty.Name
+			if not getOwnerName(ty) then disp = disp .. " (Unclaimed)" end
+			local pt = Fn.basePart(ty)
+			if pt then
+				table.insert(labels, disp)
+				carBaseMap[disp] = {disp = disp, part = pt}
 			end
 		end
+	end
+	table.sort(labels)
+	if #labels > 0 then
+		safeSetValues(carBaseDd, labels, labels[1])
+	else
+		safeSetValues(carBaseDd, {"[None]"}, "[None]")
+	end
+end
+refreshCarBases()
+task.spawn(function()
+	while true do
+		task.wait(3)
+		refreshCarBases()
+	end
+end)
 
-		return entries
+--// 5. Buy Tabs (Cash / Medal / Rebirth)
+local CashBuyTab = Window:AddTab("Cash Buy", "shopping-cart")
+local cashOptGb = CashBuyTab:AddGroupbox({ Side = "Left", Name = "Options", IconName = "settings" })
+local cashListGb = CashBuyTab:AddGroupbox({ Side = "Right", Name = "Unpurchased Buttons", IconName = "list" })
+
+cashOptGb:AddToggle("AutoBuyCash", {
+	Text = "Auto Buy Loop (Cash)",
+	Default = State.AutoBuyCash,
+	Callback = function(v) State.AutoBuyCash = v end,
+})
+cashOptGb:AddToggle("HideRobux", {
+	Text = "Hide Robux Items",
+	Default = State.HideRobux,
+	Callback = function(v) State.HideRobux = v end,
+})
+cashOptGb:AddToggle("HideSpecial", {
+	Text = "Hide [FREE] / [INVITE] / [SPINNER]",
+	Default = State.HideSpecial,
+	Callback = function(v) State.HideSpecial = v end,
+})
+
+local cashBtnMap = {}
+local cashBtnDd = cashListGb:AddDropdown("CashButtonSelect", {
+	Text = "Cash Button",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function() end,
+})
+local cashSummaryLbl = cashListGb:AddLabel("Available: 0")
+cashListGb:AddButton({
+	Text = "Buy Selected Cash Button",
+	Func = function()
+		local btn = cashBtnDd and cashBtnMap[tostring(cashBtnDd.Value)]
+		if btn and btn.Parent then task.spawn(Fn.buyBtn, btn) else Fn.notify("Button unavailable") end
+	end,
+})
+
+local MedalBuyTab = Window:AddTab("Medal Buy", "award")
+local medalOptGb = MedalBuyTab:AddGroupbox({ Side = "Left", Name = "Options", IconName = "settings" })
+local medalListGb = MedalBuyTab:AddGroupbox({ Side = "Right", Name = "Medal Buttons", IconName = "list" })
+medalOptGb:AddToggle("AutoBuyMedals", {
+	Text = "Auto Buy Loop (Medals)",
+	Default = State.AutoBuyMedals,
+	Callback = function(v) State.AutoBuyMedals = v end,
+})
+
+local medalBtnMap = {}
+local medalBtnDd = medalListGb:AddDropdown("MedalButtonSelect", {
+	Text = "Medal Button",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function() end,
+})
+local medalSummaryLbl = medalListGb:AddLabel("Available: 0")
+medalListGb:AddButton({
+	Text = "Buy Selected Medal Button",
+	Func = function()
+		local btn = medalBtnDd and medalBtnMap[tostring(medalBtnDd.Value)]
+		if btn and btn.Parent then task.spawn(Fn.buyBtn, btn) else Fn.notify("Button unavailable") end
+	end,
+})
+
+local RebirthBuyTab = Window:AddTab("Rebirth Buy", "refresh-cw")
+local rebirthOptGb = RebirthBuyTab:AddGroupbox({ Side = "Left", Name = "Options", IconName = "settings" })
+local rebirthListGb = RebirthBuyTab:AddGroupbox({ Side = "Right", Name = "Rebirth Buttons", IconName = "list" })
+rebirthOptGb:AddToggle("AutoBuyRebirth", {
+	Text = "Auto Buy Loop (Rebirth)",
+	Default = State.AutoBuyRebirth,
+	Callback = function(v) State.AutoBuyRebirth = v end,
+})
+
+local rebirthBtnMap = {}
+local rebirthBtnDd = rebirthListGb:AddDropdown("RebirthButtonSelect", {
+	Text = "Rebirth Button",
+	Values = {"[None]"},
+	Default = "[None]",
+	Searchable = true,
+	Callback = function() end,
+})
+local rebirthSummaryLbl = rebirthListGb:AddLabel("Available: 0")
+rebirthListGb:AddButton({
+	Text = "Buy Selected Rebirth Button",
+	Func = function()
+		local btn = rebirthBtnDd and rebirthBtnMap[tostring(rebirthBtnDd.Value)]
+		if btn and btn.Parent then task.spawn(Fn.buyBtn, btn) else Fn.notify("Button unavailable") end
+	end,
+})
+
+--// 6. Teleports Tab
+local TpTab = Window:AddTab("Teleports", "navigation")
+local tpGb = TpTab:AddGroupbox({ Side = "Left", Name = "All Teleports", IconName = "compass" })
+
+local function buildTpEntries()
+	local entries = {}
+	local function addEntry(label, kind, ref)
+		table.insert(entries, {
+			label = label,
+			value = label,
+			kind = kind,
+			ref = ref,
+		})
 	end
 
-	local tpEntries = buildTpEntries()
-	local tpDd = UI.dropdown(tpSec, "TP", function()
-		return State.SelectedTpKey or "[Rig] Oil Rig1"
-	end, function()
-		tpEntries = buildTpEntries()
-		return tpEntries
-	end, function(val)
-		State.SelectedTpKey = tostring(val)
-	end)
+	addEntry("[Airdrop] Cash Airdrop", "airdrop_cash")
+	addEntry("[Airdrop] Oil Airdrop", "airdrop_oil")
 
-	UI.action(UI.Static, tpSec, "Teleport", function()
+	for _, nm in ipairs(rigNames) do
+		addEntry("[Rig] " .. nm, "rig", nm)
+	end
+
+	addEntry("[Deposit] Cash Deposit", "deposit_sell")
+	addEntry("[Deposit] Upgrade Deposit", "deposit_upgrade")
+	addEntry("[Easter Egg] Khor Virap Pit (Arevakhach)", "easter_arevakhach")
+
+	if TycoonsFolder then
+		local bases = {}
+		for _, ty in ipairs(TycoonsFolder:GetChildren()) do
+			local isM = (ty == mine)
+			local disp = isM and "Own Base" or ty.Name
+			if not getOwnerName(ty) then disp = disp .. " (Unclaimed)" end
+			table.insert(bases, {disp = disp, part = Fn.basePart(ty), isMine = isM})
+		end
+		table.sort(bases, function(a, b)
+			if a.isMine ~= b.isMine then return a.isMine end
+			return a.disp < b.disp
+		end)
+		for _, b in ipairs(bases) do
+			addEntry("[Base] " .. b.disp, "base_part", b.part)
+		end
+	end
+
+	return entries
+end
+
+local tpEntries = buildTpEntries()
+local tpLabels = {}
+for _, item in ipairs(tpEntries) do table.insert(tpLabels, item.label) end
+
+local tpDd = tpGb:AddDropdown("TpDestination", {
+	Text = "Destination",
+	Values = #tpLabels > 0 and tpLabels or {"[Rig] Oil Rig1"},
+	Default = State.SelectedTpKey or "[Rig] Oil Rig1",
+	Searchable = true,
+	Callback = function(val)
+		if val then State.SelectedTpKey = tostring(val) end
+	end,
+})
+
+tpGb:AddButton({
+	Text = "Teleport",
+	Func = function()
 		local curEntries = buildTpEntries()
 		local chosen = nil
 		for _, item in ipairs(curEntries) do
@@ -3554,7 +3147,6 @@ do
 		if not chosen and #curEntries > 0 then
 			chosen = curEntries[1]
 			State.SelectedTpKey = chosen.label
-			tpDd.refresh()
 		end
 		if not chosen then
 			Fn.notify("No teleport destination available")
@@ -3594,43 +3186,67 @@ do
 				Fn.notify("Base location not found")
 			end
 		end
-	end)
+	end,
+})
 
-	task.spawn(function()
-		while true do
-			task.wait(3)
-			tpEntries = buildTpEntries()
-			tpDd.refresh()
+task.spawn(function()
+	while true do
+		task.wait(3)
+		tpEntries = buildTpEntries()
+		local labels = {}
+		for _, item in ipairs(tpEntries) do table.insert(labels, item.label) end
+		if #labels > 0 then
+			safeSetValues(tpDd, labels, State.SelectedTpKey)
 		end
-	end)
-end
+	end
+end)
 
-do
-	local t8 = UI.tab("Operations")
-	local stSec = UI.section(t8, "Status")
-	local stLbl = UI.statusRow(stSec, "Status: Idle | Target: None | Nodes: 0 | Done: 0")
+--// 7. Operations Tab
+local OpsTab = Window:AddTab("Operations", "target")
+local opsStGb = OpsTab:AddGroupbox({ Side = "Left", Name = "Status", IconName = "info" })
+local opsCtGb = OpsTab:AddGroupbox({ Side = "Left", Name = "Controls", IconName = "play" })
+local opsNdGb = OpsTab:AddGroupbox({ Side = "Right", Name = "Active Targets", IconName = "crosshair" })
 
-	local ctSec = UI.section(t8, "Controls")
-	UI.toggle(ctSec, "Auto Farm Workspace Ops", State.OpsAutoFarm, function(v)
+local stLbl = opsStGb:AddLabel("Status: Idle | Target: None | Targets: 0 | Done: 0")
+
+opsCtGb:AddToggle("OpsAutoFarm", {
+	Text = "Auto Farm Workspace Ops",
+	Default = State.OpsAutoFarm,
+	Callback = function(v)
 		State.OpsAutoFarm = v
-		if not v and not State.OpsCaravanAuto and not State.Pumping then State.OpsStatus = "Idle" State.OpsCurrentTarget = "None" end
-	end)
-	UI.toggle(ctSec, "Auto Caravan (300s Ground Vehicle)", State.OpsCaravanAuto, function(v)
+		if not v and not State.OpsCaravanAuto and not State.Pumping then
+			State.OpsStatus = "Idle"
+			State.OpsCurrentTarget = "None"
+		end
+	end,
+})
+opsCtGb:AddToggle("OpsCaravanAuto", {
+	Text = "Auto Caravan (300s Ground Vehicle)",
+	Default = State.OpsCaravanAuto,
+	Callback = function(v)
 		State.OpsCaravanAuto = v
-		if v then State.OpsSelectedKey = "Caravan"
-		elseif not State.OpsAutoFarm and not State.Pumping then State.OpsStatus = "Idle" State.OpsCurrentTarget = "None" end
-	end)
+		if v then
+			State.OpsSelectedKey = "Caravan"
+		elseif not State.OpsAutoFarm and not State.Pumping then
+			State.OpsStatus = "Idle"
+			State.OpsCurrentTarget = "None"
+		end
+	end,
+})
 
-	local opKeys = {"Scavange", "Air Defense", "Caravan", "ALL"}
-	UI.dropdown(ctSec, "Op Target", function()
-		return State.OpsSelectedKey
-	end, function()
-		return opKeys
-	end, function(val)
-		State.OpsSelectedKey = tostring(val)
-	end)
+local opKeys = {"Scavange", "Air Defense", "Caravan", "ALL"}
+opsCtGb:AddDropdown("OpsSelectedKey", {
+	Text = "Op Target",
+	Values = opKeys,
+	Default = State.OpsSelectedKey,
+	Callback = function(val)
+		if val then State.OpsSelectedKey = tostring(val) end
+	end,
+})
 
-	UI.action(UI.Static, ctSec, "Select / Start Selected Op", function()
+opsCtGb:AddButton({
+	Text = "Select / Start Selected Op",
+	Func = function()
 		local key = (State.OpsSelectedKey == "ALL") and "Scavange" or State.OpsSelectedKey
 		local rf = ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("Knit")
 			and ReplicatedStorage.Packages.Knit:FindFirstChild("Services")
@@ -3639,68 +3255,124 @@ do
 			and ReplicatedStorage.Packages.Knit.Services.OperationService.RF:FindFirstChild("SelectOperation")
 		if rf then pcall(function() rf:InvokeServer(State.OpsCategory, key) end) end
 		State.OpsStatus = "Attempted: " .. key
-	end)
-	UI.slider(ctSec, "Prompt Hold (s)", State.OpsHoldTime, 0.2, 5, 0.2, function(v) State.OpsHoldTime = v end)
+	end,
+})
 
-	local ndSec = UI.section(t8, "Active Targets")
-	local nLbls = {}
-	for i = 1, 6 do
-		nLbls[i] = UI.statusRow(ndSec, string.format("Target %d: --", i))
-		nLbls[i].TextXAlignment = Enum.TextXAlignment.Left
-	end
+opsCtGb:AddSlider("OpsHoldTime", {
+	Text = "Prompt Hold (s)",
+	Default = State.OpsHoldTime,
+	Min = 0.2,
+	Max = 5,
+	Rounding = 1,
+	Callback = function(v) State.OpsHoldTime = v end,
+})
 
-	task.spawn(function()
-		while true do
-			task.wait(1)
-			local ns = Fn.opsTargets()
-			stLbl.Text = string.format("Status: %s | Target: %s | Targets: %d | Done: %d", tostring(State.OpsStatus), tostring(State.OpsCurrentTarget), #ns, tonumber(State.OpsCompletedCount) or 0)
-			for i = 1, #nLbls do
-				local n = ns[i]
-				nLbls[i].Text = n and string.format("[%s] %s (%.0f st)", n.Kind or n.OpName, n.PromptName, n.Dist) or string.format("Target %d: --", i)
-				nLbls[i].TextColor3 = n and Color3.fromRGB(160, 240, 160) or Color3.fromRGB(130, 130, 140)
-			end
-		end
-	end)
+local nLbls = {}
+for i = 1, 6 do
+	nLbls[i] = opsNdGb:AddLabel(string.format("Target %d: --", i))
 end
 
-do
-	local t9 = UI.tab("Settings")
-	local iv = UI.section(t9, "Intervals & Hold Times")
-	UI.slider(iv, "Collect Interval (s)", State.CollectInterval, 1, 10, 1, function(v) State.CollectInterval = v end)
-	UI.slider(iv, "Buy Speed (s)", State.BuySpeed, 0.1, 2.0, 0.1, function(v) State.BuySpeed = v end)
-	UI.slider(iv, "Oil Hold E (s)", State.OilHold, 2, 15, 1, function(v) State.OilHold = v end)
-	UI.slider(iv, "Crate Hold E (s)", State.CrateHold, 1, 10, 1, function(v) State.CrateHold = v end)
-	UI.slider(iv, "Cosmic Hold E (s)", State.CosmicHold, 0.2, 5, 0.2, function(v) State.CosmicHold = v end)
-
-	local qs = UI.section(t9, "Session")
-	UI.toggle(qs, "Anti-AFK", State.AntiAFK, function(v) State.AntiAFK = v end)
-	UI.action(UI.Static, qs, "Optimize Map (Decor + Buildings + Nature)", function()
-		Fn.optimizeWorkspace()
-	end)
-	local function forceDc()
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Escape, false, game)
-			task.wait(0.2)
-			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Escape, false, game)
-		end)
+task.spawn(function()
+	while true do
 		task.wait(1)
-		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		local cx, cy = cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2
-		for x = -200, 0, 20 do
-			for y = -50, 150, 20 do
-				pcall(function()
-					mousemoveabs(cx + x, cy + y)
-					task.wait(0.05)
-					VirtualInputManager:SendMouseButtonEvent(cx + x, cy + y, 0, true, game, 1)
-					task.wait(0.05)
-					VirtualInputManager:SendMouseButtonEvent(cx + x, cy + y, 0, false, game, 1)
-				end)
-			end
+		local ns = Fn.opsTargets()
+		safeSetText(stLbl, string.format(
+			"Status: %s | Target: %s | Targets: %d | Done: %d",
+			tostring(State.OpsStatus),
+			tostring(State.OpsCurrentTarget),
+			#ns,
+			tonumber(State.OpsCompletedCount) or 0
+		))
+		for i = 1, #nLbls do
+			local n = ns[i]
+			safeSetText(nLbls[i], n and string.format("[%s] %s (%.0f st)", n.Kind or n.OpName, n.PromptName, n.Dist) or string.format("Target %d: --", i))
 		end
 	end
-	UI.action(UI.Static, qs, "Rejoin Server", forceDc)
-	UI.action(UI.Static, qs, "Server Hop", function()
+end)
+
+--// 8. Settings Tab
+local SettingsTab = Window:AddTab("Settings", "settings")
+local ivGb = SettingsTab:AddGroupbox({ Side = "Left", Name = "Intervals & Hold Times", IconName = "clock" })
+local qsGb = SettingsTab:AddGroupbox({ Side = "Right", Name = "Session", IconName = "power" })
+
+ivGb:AddSlider("CollectInterval", {
+	Text = "Collect Interval (s)",
+	Default = State.CollectInterval,
+	Min = 1,
+	Max = 10,
+	Rounding = 0,
+	Callback = function(v) State.CollectInterval = v end,
+})
+ivGb:AddSlider("BuySpeed", {
+	Text = "Buy Speed (s)",
+	Default = State.BuySpeed,
+	Min = 0.1,
+	Max = 2.0,
+	Rounding = 1,
+	Callback = function(v) State.BuySpeed = v end,
+})
+ivGb:AddSlider("OilHold", {
+	Text = "Oil Hold E (s)",
+	Default = State.OilHold,
+	Min = 2,
+	Max = 15,
+	Rounding = 0,
+	Callback = function(v) State.OilHold = v end,
+})
+ivGb:AddSlider("CrateHold", {
+	Text = "Crate Hold E (s)",
+	Default = State.CrateHold,
+	Min = 1,
+	Max = 10,
+	Rounding = 0,
+	Callback = function(v) State.CrateHold = v end,
+})
+ivGb:AddSlider("CosmicHold", {
+	Text = "Cosmic Hold E (s)",
+	Default = State.CosmicHold,
+	Min = 0.2,
+	Max = 5,
+	Rounding = 1,
+	Callback = function(v) State.CosmicHold = v end,
+})
+
+qsGb:AddToggle("AntiAFK", {
+	Text = "Anti-AFK",
+	Default = State.AntiAFK,
+	Callback = function(v) State.AntiAFK = v end,
+})
+qsGb:AddButton({
+	Text = "Optimize Map (Decor + Buildings + Nature)",
+	Func = function() Fn.optimizeWorkspace() end,
+})
+
+local function forceDc()
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Escape, false, game)
+		task.wait(0.2)
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Escape, false, game)
+	end)
+	task.wait(1)
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	local cx, cy = cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2
+	for x = -200, 0, 20 do
+		for y = -50, 150, 20 do
+			pcall(function()
+				mousemoveabs(cx + x, cy + y)
+				task.wait(0.05)
+				VirtualInputManager:SendMouseButtonEvent(cx + x, cy + y, 0, true, game, 1)
+				task.wait(0.05)
+				VirtualInputManager:SendMouseButtonEvent(cx + x, cy + y, 0, false, game, 1)
+			end)
+		end
+	end
+end
+
+qsGb:AddButton({ Text = "Rejoin Server", Func = forceDc })
+qsGb:AddButton({
+	Text = "Server Hop",
+	Func = function()
 		local ok, srv = pcall(function()
 			return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")).data
 		end)
@@ -3709,12 +3381,28 @@ do
 				if s.playing < s.maxPlayers and s.id ~= game.JobId then forceDc() return end
 			end
 		end
-	end)
+	end,
+})
+
+--// Dynamic Button List Sync Loop
+local lastBtnSig = nil
+local function populateButtonDropdown(dd, mapTbl, summaryLbl, list)
+	table.clear(mapTbl)
+	local labels = {}
+	for _, b in ipairs(list) do
+		local price = Fn.btnPriceText(b) or "Unknown"
+		local lbl = string.format("%s (%s)", b.Name, price)
+		table.insert(labels, lbl)
+		mapTbl[lbl] = b
+	end
+	if #labels > 0 then
+		safeSetValues(dd, labels, labels[1])
+	else
+		safeSetValues(dd, {"[None]"}, "[None]")
+	end
+	safeSetText(summaryLbl, string.format("Available: %d", #list))
 end
 
-UI.selectTab(1)
-
-local lastBtnSig = nil
 task.spawn(function()
 	while true do
 		task.wait(2)
@@ -3726,23 +3414,25 @@ task.spawn(function()
 		local sig = table.concat(p, "|")
 		if sig ~= lastBtnSig then
 			lastBtnSig = sig
-			UI.Dynamic = {}
-			UI.clearRows(cashBuySec)
-			UI.clearRows(medalBuySec)
-			UI.clearRows(rebirthBuySec)
-			for _, b in ipairs(cList) do UI.buyRow(cashBuySec, b) end
-			for _, b in ipairs(mList) do UI.buyRow(medalBuySec, b) end
-			for _, b in ipairs(rList) do UI.buyRow(rebirthBuySec, b) end
+			populateButtonDropdown(cashBtnDd, cashBtnMap, cashSummaryLbl, cList)
+			populateButtonDropdown(medalBtnDd, medalBtnMap, medalSummaryLbl, mList)
+			populateButtonDropdown(rebirthBtnDd, rebirthBtnMap, rebirthSummaryLbl, rList)
 		end
 	end
 end)
 
+--// Quote Toggle Keybind
 UserInputService.InputBegan:Connect(function(input, gp)
 	if gp then return end
 	if input.KeyCode == Enum.KeyCode.Quote then
-		if gui.Enabled then UI.closeDropdown() end
-		gui.Enabled = not gui.Enabled
+		pcall(function()
+			if typeof(Library.Toggle) == "function" then
+				Library:Toggle()
+			elseif Window and typeof(Window.Toggle) == "function" then
+				Window:Toggle()
+			end
+		end)
 	end
 end)
 
-getgenv().WarTycoon = {State = State, Tycoon = mine, GUI = gui, Touch = Fn.touch, Tabs = UI.Tabs}
+getgenv().WarTycoon = {State = State, Tycoon = mine, Window = Window, Library = Library, Touch = Fn.touch}

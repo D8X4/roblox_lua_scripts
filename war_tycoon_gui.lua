@@ -23,11 +23,8 @@ local State = {
 	AutoBuyMedals = false,
 	AutoBuyRebirth = false,
 	BuySpeed = 0.5,
-	HideRobux = true,
-	HideSpecial = true,
 	AutoPump = false,
 	PumpTime = 20,
-	Pumping = false,
 	AntiAFK = false,
 	OilSell = false,
 	OilUpgrade = false,
@@ -35,8 +32,6 @@ local State = {
 	FarmLandCrates = false,
 	FarmAirCrates = false,
 	FarmNavalCrates = false,
-	CrateSell = false,
-	CrateUpgrade = false,
 	AutoCollectCosmic = false,
 	AutoRepair = false,
 	AutoRebirth = false,
@@ -52,7 +47,6 @@ local State = {
 	SelectedTarget = nil,
 	KillOffsetMode = "Behind",
 	KillDistance = 5,
-	AutoDeleteM17 = false,
 	SavedCarSpot = nil,
 	OpsAutoFarm = false,
 	OpsHoldTime = 1.5,
@@ -61,19 +55,8 @@ local State = {
 	OpsCurrentTarget = "None",
 	KeyWarned = false,
 	CachedButtons = nil,
-	-- Troll / LTpC / Shield State
 	LtpcMode = "Direct Lock",
-	LtpcPlayer = nil,
-	LtpcKey = nil,
-	LtpcSavedModel = nil,
-	LtpcSavedAnchor = nil,
-	LtpcSpecActive = false,
-	CarShieldActive = false,
-	YeetBusy = false,
-	LtpcOrbitRadius = 11,
-	LtpcOrbitSpeed = 4.5,
 	OptimizedMap = false,
-	-- Resize / Toggle Keybind State
 	LastResizeClock = 0,
 	MouseDownResize = false,
 	UiHidden = false,
@@ -103,7 +86,9 @@ local commonToggleKeys = {
 }
 
 function Fn.trace(tag, err)
-	warn(string.format("[WarTycoon:%s] %s", tostring(tag), tostring(err)))
+	local msg = string.format("[WarTycoon:%s] %s", tostring(tag), tostring(err))
+	warn(msg)
+	print(msg)
 end
 
 local function resolveKeyCode(name)
@@ -166,8 +151,6 @@ function Fn.tp(pos)
 		end
 	end)
 end
-
-local Library -- forward ref for notify
 
 function Fn.notify(text)
 	print("[WarTycoon] " .. tostring(text))
@@ -465,7 +448,6 @@ end
 --// Player, Combat & Collectibles
 function Fn.plrHRP(p) local c = p and p.Character return c and c:FindFirstChild("HumanoidRootPart") end
 function Fn.plrHum(p) local c = p and p.Character return c and c:FindFirstChildWhichIsA("Humanoid") end
-function Fn.plrAimPart(p) local c = p and p.Character return c and (c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart")) end
 
 function Fn.playerStatusTag(plr)
 	if not plr or plr.Parent ~= Players then return "Offline" end
@@ -692,14 +674,38 @@ local function isUiResizingOrSettling()
 end
 
 --// Obsidian UI Construction (NO custom cursor)
-Library = loadstring(game:HttpGet("https://files.catbox.moe/sltwor.luau"))()
-
 local Window = Library:CreateWindow({
 	Title = "War Tycoon",
 	Footer = "Made by d8x4444",
 	Center = true,
 	AutoShow = true,
 })
+
+local function findOwnedScreenGuis()
+	local found = {}
+	for _, root in ipairs({lp and lp:FindFirstChild("PlayerGui"), game:GetService("CoreGui")}) do
+		if root then
+			for _, gui in ipairs(root:GetChildren()) do
+				if gui:IsA("ScreenGui") then
+					local low = string.lower(gui.Name)
+					if low:find("war", 1, true) or low:find("obsidian", 1, true) or low:find("linus", 1, true) then
+						table.insert(found, gui)
+					end
+				end
+			end
+		end
+	end
+	return found
+end
+
+local function setGuiClickThrough(hidden)
+	for _, gui in ipairs(findOwnedScreenGuis()) do
+		pcall(function()
+			gui.Enabled = not hidden
+			gui.DisplayOrder = hidden and -50 or 50
+		end)
+	end
+end
 
 local function safeSetText(lbl, text)
 	if not lbl then return end
@@ -741,16 +747,29 @@ local function addMountSpawnerControls(gb)
 	gb:AddButton({ Text = "Spawn & Bring", Func = function() Fn.spawnMount(State.SelectedMount, true) end })
 end
 
+local function createTabCompatible(name, icon)
+	local tab = nil
+	local ok = pcall(function() tab = Window:AddTab(name, icon) end)
+	if ok and tab then return tab end
+	ok = pcall(function() tab = Window:AddTab({ Name = name, Icon = icon }) end)
+	if ok and tab then return tab end
+	ok = pcall(function() tab = Window:AddTab(name) end)
+	if ok and tab then return tab end
+	return nil
+end
+
 local function safeAddTab(name, icon, builder)
-	local ok, err = pcall(function()
-		local tab = Window:AddTab(name, icon)
-		builder(tab)
-	end)
+	local tab = createTabCompatible(name, icon)
+	if not tab then
+		Fn.trace("Tab:" .. tostring(name), "AddTab returned nil")
+		return
+	end
+	local ok, err = pcall(function() builder(tab) end)
 	if not ok then Fn.trace("Tab:" .. tostring(name), err) end
 end
 
 local cLbls, coLbl, rLbls = {}, nil, {}
-local gunCache, gunDd, playerMap, plrDd, plrStatusLbl = {}, nil, {}, nil, nil
+local gunCache, gunDd, playerMap, plrDd = {}, nil, {}, nil
 local trollMap, trollTargetDd = {}, nil
 local cashBtnMap, cashBtnDd, cashSummaryLbl = {}, nil, nil
 local medalBtnMap, medalBtnDd, medalSummaryLbl = {}, nil, nil
@@ -759,7 +778,6 @@ local tpEntries, tpDd = {}, nil
 local stLbl, nLbls = nil, {}
 local keyStatusLbl, keyPresetDd = nil, nil
 
---// Toggle Key Helpers
 local function setToggleKeyByName(name)
 	local kc, canonical = resolveKeyCode(name)
 	if not kc then
@@ -777,21 +795,13 @@ end
 local function setWindowHidden(hidden)
 	State.UiHidden = hidden
 	pcall(function()
-		if Window and typeof(Window.Toggle) == "function" then
-			-- Only call Toggle if current visibility disagrees
-			local curVis = (Window.Frame and Window.Frame.Visible)
-			if curVis == nil then curVis = Window.Visible end
-			if curVis ~= nil and curVis == hidden then
-				Window:Toggle()
-				return
-			end
-		end
 		if Window and Window.Frame ~= nil then
 			Window.Frame.Visible = not hidden
 		elseif Window and Window.Visible ~= nil then
 			Window.Visible = not hidden
 		end
 	end)
+	setGuiClickThrough(hidden)
 end
 
 --// 1. Main Tab
@@ -846,7 +856,6 @@ safeAddTab("Player", "user", function(PlayerTab)
 		local entry = val and playerMap[tostring(val)]
 		if entry and entry.Parent == Players then State.SelectedTarget = entry end
 	end })
-	plrStatusLbl = plrGb:AddLabel("Selected: None")
 	plrGb:AddButton({ Text = "TP to Player", Func = function() if State.SelectedTarget then Fn.tpPlr(State.SelectedTarget) end end })
 	plrGb:AddButton({ Text = "Bring Mount to Player", Func = function() if State.SelectedTarget then Fn.bringMountToPlr(State.SelectedTarget, State.SelectedMount) end end })
 	plrGb:AddButton({ Text = "Kill Once", Func = function() if State.SelectedTarget then Fn.killOnce(State.SelectedTarget) end end })
@@ -876,7 +885,7 @@ safeAddTab("Cars", "truck", function(CarsTab)
 
 	vehCtrlGb:AddButton({ Text = "Move Car +20 Studs Forward", Func = function() Fn.shiftCar(20) end })
 	vehCtrlGb:AddButton({ Text = "TP to My Garage Floor", Func = Fn.tpGarage })
-	vehCtrlGb:AddButton({ Text = "Unseat Character", Func = Fn.unseat })
+	vehCtrlGb:AddButton({ Text = "Unseat Character", Func = function() Fn.unseat() end })
 	addMountSpawnerControls(spawnGb)
 
 	resGb:AddDropdown("ResearchType", { Text = "Research Stat", Values = researchTypes, Default = State.SelectedResearchType, Callback = function(val) if val then State.SelectedResearchType = tostring(val) end end })
@@ -950,14 +959,14 @@ safeAddTab("Operations", "target", function(OpsTab)
 	for i = 1, 6 do nLbls[i] = opsNdGb:AddLabel(string.format("Target %d: --", i)) end
 end)
 
---// 8. Settings Tab (Rebindable Toggle Key)
+--// 8. Settings Tab (GUI Toggle Keybind)
 safeAddTab("Settings", "settings", function(SettingsTab)
 	local bindGb = SettingsTab:AddGroupbox({ Side = "Left", Name = "GUI Toggle Keybind", IconName = "keyboard" })
 	local ivGb = SettingsTab:AddGroupbox({ Side = "Right", Name = "Intervals & Session", IconName = "clock" })
 
 	keyStatusLbl = bindGb:AddLabel("Toggle Key: " .. State.ToggleKeyName)
 	keyPresetDd = bindGb:AddDropdown("ToggleKeyPreset", {
-		Text = "Preset Key",
+		Text = "Toggle Key",
 		Values = commonToggleKeys,
 		Default = State.ToggleKeyName,
 		Callback = function(val) if val then setToggleKeyByName(val) end end,
@@ -966,11 +975,11 @@ safeAddTab("Settings", "settings", function(SettingsTab)
 		Text = "Press Any Key to Bind",
 		Func = function()
 			State.CaptureNextKey = true
-			Fn.notify("Press any KeyCode now (Esc cancels)...")
+			Fn.notify("Press any key now (Esc cancels)...")
 		end,
 	})
 	bindGb:AddButton({
-		Text = "Hide / Show GUI Now",
+		Text = "Hide / Show GUI (Enable In-Game Clicks)",
 		Func = function() setWindowHidden(not State.UiHidden) end,
 	})
 
@@ -979,7 +988,7 @@ safeAddTab("Settings", "settings", function(SettingsTab)
 	ivGb:AddButton({ Text = "Optimize Map (Decor + Buildings + Nature)", Func = function() Fn.optimizeWorkspace() end })
 end)
 
---// Input Handler (supports live key capture + ignores gp only for textboxes)
+--// Input Handler
 local lastToggleClock = 0
 UserInputService.InputBegan:Connect(function(input, gp)
 	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
@@ -1051,7 +1060,11 @@ end)
 
 lp.Idled:Connect(function()
 	if State.AntiAFK then
-		pcall(function() VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game) task.wait(0.05) VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game) end)
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+			task.wait(0.05)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+		end)
 	end
 end)
 
